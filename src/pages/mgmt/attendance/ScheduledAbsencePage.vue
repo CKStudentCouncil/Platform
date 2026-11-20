@@ -29,17 +29,21 @@
 </template>
 
 <script lang="ts" setup>
-import type { User } from 'src/ts/models.ts';
+import type { ScheduledAbsence, User } from 'src/ts/models.ts';
 import { meetingCollectionOfCurrentReign } from 'src/ts/models.ts';
 import { computed, ref, watch } from 'vue';
 import type { QTableColumn } from 'quasar';
 import { getAllUsers } from 'src/ts/auth.ts';
 import { getCurrentReign, notifyError } from 'src/ts/utils.ts';
+import { collection, onSnapshot } from 'firebase/firestore';
+import { useFirestore } from 'vuefire';
+import { reportListenerError } from 'src/ts/firestore';
 
 const accounts = ref(null as User[] | null);
+const db = useFirestore();
 const meetings = meetingCollectionOfCurrentReign();
 const meetingsOptions = computed(() => meetings.value.map((meeting) => meeting?.name));
-const absences = ref([] as AbsenceInfo[]);
+const privateAbsences = ref<Record<string, Map<string, ScheduledAbsence>>>({});
 const loading = ref(true);
 
 interface AbsenceInfo {
@@ -83,38 +87,45 @@ const columns = [
   },
 ] as QTableColumn[];
 
-function updateAbsences() {
-  if (!accounts.value) return;
+const absences = computed(() => {
   const toWrite = [] as AbsenceInfo[];
-  for (const user of accounts.value) {
+  for (const user of accounts.value ?? []) {
     if (!user.clazz) continue;
     for (const meeting of meetings.value) {
-      if (meeting?.absences[user.clazz]) {
-        const data = {
+      const absence = meeting && privateAbsences.value[meeting.id]?.get(user.clazz);
+      if (meeting && absence) {
+        toWrite.push({
           meeting: meeting.name,
           clazz: user.clazz,
           name: user.name,
-          scheduledAt: meeting.absences[user.clazz]!.scheduledAt,
-          reason: meeting.absences[user.clazz]!.reason,
-        };
-        toWrite.push(data);
+          scheduledAt: absence.scheduledAt.toDate(),
+          reason: absence.reason,
+        });
       }
     }
   }
-  absences.value = toWrite;
-}
+  return toWrite;
+});
+
+const meetingIdsWithAbsences = computed(() =>
+  accounts.value ? meetings.value.flatMap((meeting) => meeting?.absentClasses.length ? [meeting.id] : []).join('/') : '',
+);
+watch(meetingIdsWithAbsences, (ids, _previous, onCleanup) => {
+  privateAbsences.value = {};
+  if (!ids) return;
+  const stop = ids.split('/').map((id) => onSnapshot(
+    collection(db, 'meetings', id, 'scheduledAbsences'),
+    (snapshot) => {
+      privateAbsences.value[id] = new Map(snapshot.docs.map((absence) => [absence.id, absence.data() as ScheduledAbsence]));
+    },
+    (error) => reportListenerError(error, 'ScheduledAbsencePage absence details'),
+  ));
+  onCleanup(() => stop.forEach((unsubscribe) => unsubscribe()));
+});
 
 getAllUsers()
   .then((users) => {
     accounts.value = users;
-    watch(
-      meetings,
-      () => {
-        updateAbsences();
-      },
-      { deep: true },
-    );
-    updateAbsences();
   })
   .catch((e) => notifyError('載入資料失敗', e))
   .finally(() => {

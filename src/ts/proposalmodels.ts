@@ -1,7 +1,9 @@
-import { collection, doc, orderBy, query, Timestamp } from 'firebase/firestore';
+import { collection, doc, getDoc, orderBy, query, Timestamp, writeBatch } from 'firebase/firestore';
+import type { DocumentReference } from 'firebase/firestore';
 import { firestoreDefaultConverter, useCollection, useDocument, useFirestore } from 'vuefire';
 import type { FirestoreDataConverter } from '@firebase/firestore';
 import { guardListener } from 'src/ts/firestore.ts';
+import { proposalContentForSigning } from 'app/shared/proposal-signing';
 
 export type Person = [string, string, string];
 
@@ -71,9 +73,28 @@ export const proposalConverter: FirestoreDataConverter<Proposal | null> = {
       data.submittedAt = new Date(data.submittedAt.toMillis());
     }
 
+    // Older signatures could be written by the proposal owner. Display only
+    // endorsements recorded by the signing callable.
+    data.cosigners = [];
     return data as unknown as Proposal;
   },
 };
+
+function endorsementRef(proposal: DocumentReference<Proposal | null>) {
+  return doc(proposal.withConverter(null), 'endorsements', 'verified');
+}
+
+export async function readProposalEndorsements(ref: DocumentReference<Proposal | null>, proposal: Proposal): Promise<PersonRecord[]> {
+  const endorsements = (await getDoc(endorsementRef(ref))).data();
+  return endorsements?.displayedContent === proposalContentForSigning(proposal) ? endorsements.signers : [];
+}
+
+export async function deleteProposalWithEndorsements(ref: DocumentReference<Proposal | null>) {
+  const batch = writeBatch(ref.firestore);
+  batch.delete(endorsementRef(ref));
+  batch.delete(ref.withConverter(null));
+  await batch.commit();
+}
 
 export function rawUserProposalCollectionLaw(userId: string) {
   const db = useFirestore();

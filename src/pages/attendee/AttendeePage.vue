@@ -75,15 +75,15 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type { Proposal, ProposalId } from 'src/ts/models.ts';
-import { getMeeting, rawMeetingCollection, rawProposalCollection, rawVotableCollection } from 'src/ts/models.ts';
-import { arrayRemove, arrayUnion, doc, FieldPath, getDocs, runTransaction, updateDoc } from 'firebase/firestore';
-import * as Sentry from '@sentry/vue';
+import { getMeeting, rawProposalCollection, rawVotableCollection } from 'src/ts/models.ts';
+import { arrayRemove, arrayUnion, doc, getDocs, updateDoc } from 'firebase/firestore';
+import { useFunction } from 'boot/vuefire';
 import { Loading, QBtn } from 'quasar';
 import { loggedInUser, loggedInUserClaims, translateRole } from 'src/ts/auth.ts';
 import { cleanseName, notifyError, notifySpeakRequests, notifySuccess } from 'src/ts/utils.ts';
 import ProposalDisplay from 'components/ProposalDisplay.vue';
 import { useDocument } from 'vuefire';
-import { guardListener, isRulesDenial } from 'src/ts/firestore.ts';
+import { guardListener } from 'src/ts/firestore.ts';
 
 const id = useRoute().params.id as string;
 // `/attendee/<id>` is the QR code students scan on the way into the room, so a
@@ -182,77 +182,17 @@ watch(
   { deep: true },
 );
 
-/**
- * Why `firestore.rules` turned a vote away, when turning it away was right.
- *
- * The rules take a vote only while the host still has that votable open, from a
- * class that has punched in and has not voted yet. A student can tap a moment
- * after the host closes the vote, or vote from a second device, and the write
- * is refused with the same bare `permission-denied` either way. Those refusals
- * are the rules doing their job: name the reason and keep them out of Sentry.
- *
- * A vote that looked valid when the server is asked comes back `null`, and is
- * reported like any other failure, because that would be this page and the rules
- * disagreeing. The server really is asked: a lagging listener is the usual reason
- * the page offered the vote in the first place, so reading through the listeners
- * would only repeat what the page already believed. That rules out
- * `getDocFromServer()`, which joins the listener already open on the same
- * document and replays its last snapshot without touching the network. A
- * transaction's reads are one-off requests that bypass every listener, and the
- * rules let any signed-in role read these three documents.
- */
-async function explainRefusedVote(proposalId: string, votableId: string): Promise<string | null> {
-  try {
-    const clazz = loggedInUserClaims.clazz;
-    const meetingRef = doc(rawMeetingCollection(), id);
-    const [meetingSnap, proposalSnap, votableSnap] = await runTransaction(meetingRef.firestore, async (transaction) => [
-      await transaction.get(meetingRef),
-      await transaction.get(doc(rawProposalCollection(id), proposalId)),
-      await transaction.get(doc(rawVotableCollection(id, proposalId), votableId)),
-    ]);
-    if (meetingSnap.get('activeProposal') !== proposalId || proposalSnap.get('activeVotable') !== votableId) return '此投票已結束';
-    if (!((meetingSnap.get('participants') ?? []) as string[]).includes(clazz)) return '貴班尚未簽到';
-    const voters = (votableSnap.get('voters') ?? {}) as Record<string, string>;
-    const results = (votableSnap.get('results') ?? {}) as Record<string, string[]>;
-    if (clazz in voters || Object.values(results).some((classes) => classes.includes(clazz))) return '貴班已投過票，無法更改';
-  } catch (e) {
-    // The server could not be asked (offline, or refused again): let the original error be reported,
-    // with a breadcrumb so that issue says the reason is unknown rather than that the page checked.
-    Sentry.addBreadcrumb({
-      category: 'vote',
-      level: 'warning',
-      message: 'Could not ask the server why a vote was refused',
-      data: { code: (e as { code?: string } | null)?.code },
-    });
-  }
-  return null;
-}
+const castVote = useFunction('castVote');
+const voteRejections = ['functions/failed-precondition', 'functions/permission-denied', 'functions/already-exists', 'functions/invalid-argument'];
 
 async function select(choice: string) {
   if (selectedChoice.value == choice) {
-    // Captured now: the host can close the vote while the write is in flight.
-    const proposalId = activeProposalId.value as string;
-    const votableId = activeVotableId.value as string;
-    const clazz = loggedInUserClaims.clazz;
     try {
-      // A choice is free text the secretary typed, so it goes in as a `FieldPath` segment rather than being
-      // concatenated into a dotted string: `'results.' + '1.同意'` would write `results['1']['同意']`, which
-      // `firestore.rules` refuses, and a `/` or `[` in it is rejected before the write is even sent.
-      await updateDoc(
-        doc(rawVotableCollection(id, proposalId), votableId),
-        new FieldPath('results', choice),
-        arrayUnion(clazz),
-        // `firestore.rules` accepts a vote only together with the class's entry in `voters` (class -> choice).
-        new FieldPath('voters', clazz),
-        choice,
-      );
+      await castVote({ meetingId: id, proposalId: activeProposalId.value, votableId: activeVotableId.value, choice });
     } catch (e) {
-      const reason = isRulesDenial(e) ? await explainRefusedVote(proposalId, votableId) : null;
-      if (reason) {
-        notifyError(`投票失敗：${reason}`, e, { report: false });
-      } else {
-        notifyError('投票失敗', e);
-      }
+      const error = e as { code?: string; message?: string };
+      const expected = voteRejections.includes(error.code ?? '');
+      notifyError(expected && error.message ? `投票失敗：${error.message}` : '投票失敗', e, { report: !expected });
     }
     selectedChoice.value = null;
   } else {

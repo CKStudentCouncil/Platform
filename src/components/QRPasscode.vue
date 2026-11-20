@@ -1,5 +1,5 @@
 <template>
-  <figure :style="`transform: scale(${size});transform-origin: 0% 0% 0px;`" class="qrcode">
+  <figure v-if="passcode" :style="`transform: scale(${size});transform-origin: 0% 0% 0px;`" class="qrcode">
     <!-- eslint-disable-next-line vue/no-v-html -- `svg` is markup that `qrcode`
          generated locally from the URL below; nothing user-authored reaches it. -->
     <div class="qrcode__code" v-html="svg"></div>
@@ -12,6 +12,11 @@
 import QRCode from 'qrcode';
 import { computed, ref, watchEffect } from 'vue';
 import * as Sentry from '@sentry/vue';
+import { doc } from 'firebase/firestore';
+import { useDocument, useFirestore } from 'vuefire';
+import { loggedInUser, loggedInUserClaims } from 'src/ts/auth';
+import { Role } from 'src/ts/models';
+import { guardListener } from 'src/ts/firestore';
 
 /**
  * This used to render through `@chenfengyuan/vue-qrcode`, which is written
@@ -30,7 +35,7 @@ import * as Sentry from '@sentry/vue';
  * every re-render stacked another copy inside the element.
  */
 const props = defineProps({
-  passcode: String,
+  meetingId: { type: String, required: true },
   size: {
     type: Number,
     default: 1.0,
@@ -41,10 +46,17 @@ const currentHost = window.location.origin.replace(/\/+$/, '');
 const screenHeight = screen.height;
 const screenWidth = screen.width;
 
-const value = computed(() => `${currentHost}/punch_in/${props.passcode ?? ''}`);
+const db = useFirestore();
+const checkInRef = computed(() =>
+  loggedInUser.value && loggedInUserClaims.role >= Role.Secretary.valueOf() ? doc(db, 'meetingCheckIns', props.meetingId) : null,
+);
+const checkIn = guardListener(useDocument<{ passcode: string }>(checkInRef, { reset: true }), 'QRPasscode meetingCheckIn');
+const passcode = computed(() => checkIn.value?.passcode);
 
 const svg = ref('');
 watchEffect((onCleanup) => {
+  svg.value = '';
+  if (!passcode.value) return;
   // The passcode arrives from Firestore, so it can change under us while a
   // previous generation is still pending. Drop anything that lands late.
   let stale = false;
@@ -52,7 +64,7 @@ watchEffect((onCleanup) => {
     stale = true;
   });
 
-  QRCode.toString(value.value, {
+  QRCode.toString(`${currentHost}/punch_in/${passcode.value}`, {
     type: 'svg',
     errorCorrectionLevel: 'Q',
     width: Math.min(screenWidth, screenHeight) * 0.4,
@@ -65,7 +77,7 @@ watchEffect((onCleanup) => {
       // reject on its own would put an unhandled rejection in front of Sentry
       // carrying nothing but `qrcode` internals.
       console.error('[qrcode] could not render the punch-in QR code:', error);
-      Sentry.captureException(error, { tags: { handled: 'true' }, extra: { value: value.value } });
+      Sentry.captureException(error, { tags: { handled: 'true' } });
     });
 });
 </script>

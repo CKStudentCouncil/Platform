@@ -5,6 +5,7 @@ import type { MaybeRefOrGetter, Ref } from 'vue';
 import { computed, toValue } from 'vue';
 import { getCurrentReign } from 'src/ts/utils.ts';
 import { guardListener } from 'src/ts/firestore.ts';
+import { MEETING_ACCESS_VERSION } from 'app/shared/meeting-access';
 
 export enum Role {
   Admin = 999,
@@ -34,17 +35,17 @@ export interface User {
   seatNumber?: string;
 }
 
-export interface Meeting extends DocumentType {
+export interface Meeting {
   active: boolean;
   name: string;
   participants: string[];
-  punchInPasscode: string;
   signOffPasscode?: string;
-  activeProposal?: string;
+  activeProposal?: string | null;
   signedOff: string[];
   start: Date;
   stop?: Date;
-  absences: Record<string, Absence>;
+  absentClasses: string[];
+  accessVersion: number;
   reign: string; // 79-1
   registration?: boolean; // Whether to allow account registration
   exemptFromAttendance?: boolean; // Whether to exempt this meeting from attendance
@@ -55,18 +56,15 @@ export interface MeetingId extends Meeting {
   id: string;
 }
 
-interface Absence {
+export interface ScheduledAbsence {
   reason: string;
-  scheduledAt: Date;
+  scheduledAt: Timestamp;
 }
 
-export const meetingConverter: FirestoreDataConverter<Meeting | null> = {
+export const meetingConverter: FirestoreDataConverter<MeetingId | null> = {
   toFirestore(data: any) {
     data.start = Timestamp.fromDate(data.start);
     if (data.stop) data.stop = Timestamp.fromDate(data.stop);
-    for (const key in data.absences) {
-      data.absences[key].scheduledAt = Timestamp.fromDate(data.absences[key].scheduledAt);
-    }
     return firestoreDefaultConverter.toFirestore(data);
   },
   fromFirestore(snapshot, options) {
@@ -74,10 +72,8 @@ export const meetingConverter: FirestoreDataConverter<Meeting | null> = {
     if (!data) return null;
     data.start = new Date(data.start.toMillis());
     if (data.stop) data.stop = new Date(data.stop.toMillis());
-    for (const key in data.absences) {
-      data.absences[key].scheduledAt = new Date(data.absences[key].scheduledAt.toMillis());
-    }
-    return data as unknown as Meeting;
+    data.absentClasses ??= [];
+    return data as unknown as MeetingId;
   },
 };
 
@@ -87,12 +83,13 @@ export function rawMeetingCollection() {
 }
 
 export function meetingCollectionOfReign(reign: Ref<string>) {
-  const meetingsQuery = computed(() => query(rawMeetingCollection(), where('reign', '==', reign.value), orderBy('start', 'desc')));
+  const meetings = rawMeetingCollection();
+  const meetingsQuery = computed(() => query(meetings, where('accessVersion', '==', MEETING_ACCESS_VERSION), where('reign', '==', reign.value), orderBy('start', 'desc')));
   return guardListener(useCollection(meetingsQuery), 'meetingCollectionOfReign');
 }
 
 export function rawMeetingsOfCurrentReignQuery() {
-  return query(query(rawMeetingCollection(), orderBy('start', 'desc')), where('reign', '==', getCurrentReign()));
+  return query(rawMeetingCollection(), where('accessVersion', '==', MEETING_ACCESS_VERSION), where('reign', '==', getCurrentReign()), orderBy('start', 'desc'));
 }
 
 export function meetingCollectionOfCurrentReign() {
@@ -148,7 +145,7 @@ export interface Votable extends DocumentType {
   order: number;
   type: VotableType;
   results: Record<string, string[]>;
-  voters?: Record<string, string>; // class -> the choice it voted for; mirrors `results` so `firestore.rules` can allow one vote per class
+  voters?: Record<string, string>; // class -> the choice it voted for
 }
 
 export class VotableType {

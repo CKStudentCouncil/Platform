@@ -135,38 +135,35 @@ test('proposal access matches the owner, management, and shared-link workflows',
       denied(await patch(path, department, { cosigners: [{ ...ownSigner, classNum: '104' }] }));
     });
 
-    await t.test(`${type}: a class representative can append only their own co-signature`, async () => {
-      const path = proposalPath(type, 'cosign');
-      await seed(path, { ...proposal(), cosigners: [previousSigner] });
-      allowed(await patch(path, classRep, { cosigners: [previousSigner, ownSigner] }));
-      const actual = allowed(await get(path, classRep)).fields.cosigners.arrayValue.values;
-      assert.deepEqual(actual, [value(previousSigner), value(ownSigner)]);
+    await t.test(`${type}: only the server can write verified endorsements and signed content stays fixed`, async () => {
+      const path = proposalPath(type, 'signed');
+      const endorsements = `${path}/endorsements/verified`;
+      denied(await put(path, owner, { ...proposal(), cosigners: [ownSigner] }));
+      denied(await put(path, owner, { ...proposal(), verifiedCosigners: [ownSigner] }));
+      allowed(await put(path, owner, proposal()));
+      allowed(await patch(path, owner, { title: 'Updated before signing' }));
+      for (const auth of [owner, classRep, secretary]) {
+        denied(await patch(path, auth, { cosigners: [ownSigner] }));
+        denied(await put(endorsements, auth, { signers: [ownSigner] }));
+      }
+      await seed(endorsements, { signers: [previousSigner] });
+      allowed(await get(endorsements, classRep));
+      denied(await patch(path, owner, { title: 'Changed after signing' }));
+      denied(await patch(path, owner, { attachments: ['test-link'] }));
+      denied(await remove(endorsements, owner));
+      denied(await remove(path, owner));
+      allowed(await patch(path, owner, { submittedAt: new Date() }));
+      allowed(await patch(path, secretary, { done: true }));
 
-      const legacyPath = proposalPath(type, 'no-cosigners-field');
-      const legacy = proposal();
-      delete legacy.cosigners;
-      await seed(legacyPath, legacy);
-      allowed(await patch(legacyPath, classRep, { cosigners: [ownSigner] }));
-    });
-
-    await t.test(`${type}: malformed or wider co-signature changes are rejected`, async () => {
-      const path = proposalPath(type, 'invalid-cosign');
-      await seed(path, { ...proposal(), cosigners: [previousSigner] });
-      const invalid = [
-        { cosigners: [previousSigner, { ...ownSigner, classNum: '999' }] },
-        { cosigners: [{ ...previousSigner, name: 'Rewritten' }, ownSigner] },
-        { cosigners: [previousSigner, ownSigner], title: 'Changed too' },
-        { cosigners: [previousSigner, ownSigner, { ...ownSigner, name: 'Second' }] },
-        { cosigners: [] },
-        { cosigners: [previousSigner] },
-        { cosigners: [previousSigner, 'Not a person record'] },
-        { cosigners: [previousSigner, { classNum: '103', name: 'Missing job title' }] },
-        { cosigners: [previousSigner, { ...ownSigner, extra: true }] },
-        { cosigners: [previousSigner, { ...ownSigner, jobTitle: 50 }] },
-        { cosigners: [previousSigner, { ...ownSigner, name: '' }] },
-        { cosigners: [previousSigner, { ...ownSigner, name: 123 }] },
-      ];
-      for (const change of invalid) denied(await patch(path, classRep, change));
+      const batch = await fetch(`${documents}:commit`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${owner}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ writes: [endorsements, path].map((name) => ({
+          delete: `projects/${project}/databases/(default)/documents/${name}`,
+        })) }),
+      });
+      assert.equal(batch.status, 200, await batch.text());
+      allowed(await put(path, owner, proposal()));
     });
   }
 
@@ -181,7 +178,7 @@ test('proposal access matches the owner, management, and shared-link workflows',
   });
 });
 
-test('existing meeting permissions still allow management and narrow own-class participation', async (t) => {
+test('meeting access preserves management workflows and protects private records', async (t) => {
   const meetingPath = `meetings/rules-${run}`;
   const agendaPath = `${meetingPath}/proposals/agenda`;
   const votePath = `${agendaPath}/votables/vote`;
@@ -194,7 +191,8 @@ test('existing meeting permissions still allow management and narrow own-class p
         active: true,
         activeProposal: 'agenda',
         participants: ['102'],
-        absences: {},
+        accessVersion: 2,
+        absentClasses: [],
       }),
     );
     allowed(await get(meetingPath, owner));
@@ -203,23 +201,57 @@ test('existing meeting permissions still allow management and narrow own-class p
     denied(await patch(meetingPath, owner, { name: 'Not management' }));
     denied(await patch(meetingPath, classRep, { name: 'Not management' }));
     allowed(await patch(meetingPath, secretary, { name: 'Managed meeting' }));
+    denied(await patch(meetingPath, secretary, { absences: {} }));
+    denied(await patch(meetingPath, secretary, { punchInPasscode: 'legacy' }));
   });
 
-  await t.test('class representatives can punch in and schedule absence only for their own class', async () => {
-    allowed(await patch(meetingPath, classRep, { participants: ['102', '103'] }));
-    denied(await patch(meetingPath, classRep, { participants: ['102', '103', '104'] }));
+  await t.test('meeting queries exclude unmigrated records for ordinary users', async () => {
+    const legacy = `meetings/legacy-${run}`;
+    await seed(legacy, { name: 'Legacy', punchInPasscode: 'testcode', absences: { 104: { reason: 'Private' } } });
+    denied(await get(legacy, classRep));
+    allowed(await get(legacy, secretary));
+    denied(await get('meetings', classRep));
+    const response = await fetch(`${documents}:runQuery`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${classRep}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ structuredQuery: {
+        from: [{ collectionId: 'meetings' }],
+        where: { fieldFilter: { field: { fieldPath: 'accessVersion' }, op: 'EQUAL', value: value(2) } },
+      } }),
+    });
+    assert.equal(response.status, 200);
+    const rows = await response.json();
+    assert.ok(rows.some((row) => row.document?.name.endsWith(meetingPath)));
+    assert.ok(!rows.some((row) => row.document?.name.endsWith(legacy)));
+  });
+
+  await t.test('check-in codes and other classes’ absence details are private', async () => {
+    const codePath = `meetingCheckIns/rules-${run}`;
+    allowed(await put(codePath, secretary, { passcode: '0123456789ab' }));
+    denied(await get(codePath, classRep));
+    denied(await get('meetingCheckIns', classRep));
+    denied(await patch(meetingPath, classRep, { participants: ['102', '103'] }));
     const absence = { reason: 'Test absence', scheduledAt: new Date() };
-    allowed(await patch(meetingPath, classRep, { absences: { 103: absence } }));
-    denied(await patch(meetingPath, classRep, { absences: { 103: absence, 104: absence } }));
+    const ownAbsence = `${meetingPath}/scheduledAbsences/103`;
+    const otherAbsence = `${meetingPath}/scheduledAbsences/104`;
+    await seed(ownAbsence, absence);
+    await seed(otherAbsence, absence);
+    allowed(await get(ownAbsence, classRep));
+    denied(await get(otherAbsence, classRep));
+    denied(await get(ownAbsence, department));
+    denied(await get(`${meetingPath}/scheduledAbsences`, classRep));
+    allowed(await get(`${meetingPath}/scheduledAbsences`, secretary));
+    denied(await patch(ownAbsence, classRep, { reason: 'Direct write' }));
+    denied(await patch(meetingPath, classRep, { absentClasses: ['103'] }));
   });
 
-  await t.test('class representatives can request to speak and vote only for their own class', async () => {
+  await t.test('class representatives can request to speak and ballots require the callable', async () => {
     allowed(await put(agendaPath, secretary, { activeVotable: 'vote', speakRequests: [] }));
     allowed(await patch(agendaPath, classRep, { speakRequests: ['103'] }));
     denied(await patch(agendaPath, classRep, { speakRequests: ['103', '104'] }));
     allowed(await put(votePath, secretary, { choices: ['approve', 'reject'], results: { approve: [], reject: [] }, voters: {} }));
     denied(await patch(votePath, classRep, { results: { approve: ['104'], reject: [] }, voters: { 104: 'approve' } }));
-    allowed(await patch(votePath, classRep, { results: { approve: ['103'], reject: [] }, voters: { 103: 'approve' } }));
+    denied(await patch(votePath, classRep, { results: { approve: ['103'], reject: [] }, voters: { 103: 'approve' } }));
     denied(await patch(votePath, classRep, { results: { approve: [], reject: ['103'] }, voters: { 103: 'reject' } }));
     denied(await remove(votePath, classRep));
     allowed(await remove(votePath, secretary));

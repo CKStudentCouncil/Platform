@@ -2,24 +2,39 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /meetings/{document=**} {
-      allow read: if (request.auth != null) && (request.auth.token.role >= 25); // 25 = Role.OtherDepartment, the lowest provisioned role
-      // Creating, editing and deleting meetings, proposals and votables is management work for the
-      // Secretary and above: the ManageMeetings/ManageProposals/ManageVotables pages and meeting hosting.
-      allow write: if hasRole(100);
+    match /meetings/{meetingId} {
+      // Legacy documents still contain passcodes and absence reasons. Only management can
+      // read them until the migration has moved those fields out and marked the document.
+      allow read: if hasRole(100) || (hasRole(25) && resource.data.accessVersion == 2);
+      allow create, update: if hasRole(100) && request.resource.data.accessVersion == 2
+        && !request.resource.data.keys().hasAny(['punchInPasscode', 'absences']);
+      allow delete: if hasRole(100);
     }
 
-    // A ClassRep may only make the narrow, own-class updates the attendee pages make.
-    match /meetings/{meetingId} {
-      allow update: if isAttendee() && (punchesInOwnClass() || schedulesOwnAbsence());
+    match /meetingCheckIns/{meetingId} {
+      allow get, delete: if hasRole(100);
+      allow create, update: if hasRole(100) && request.resource.data.keys().hasOnly(['passcode'])
+        && request.resource.data.passcode is string
+        && request.resource.data.passcode.matches('^(reg)?[0-9a-f]{12}$');
+    }
+
+    match /meetings/{meetingId}/scheduledAbsences/{clazz} {
+      allow get: if hasRole(100) || (isAttendee() && ownClazz() == clazz
+        && get(/databases/$(database)/documents/meetings/$(meetingId)).data.get('accessVersion', 0) == 2);
+      allow list: if hasRole(100);
+      allow delete: if hasRole(100)
+        && !existsAfter(/databases/$(database)/documents/meetings/$(meetingId));
     }
 
     match /meetings/{meetingId}/proposals/{proposalId} {
+      allow read: if hasRole(25);
+      allow write: if hasRole(100);
       allow update: if isAttendee() && togglesOwnSpeakRequest();
     }
 
     match /meetings/{meetingId}/proposals/{proposalId}/votables/{votableId} {
-      allow update: if isAttendee() && castsOwnVote(meetingId, proposalId, votableId);
+      allow read: if hasRole(25);
+      allow write: if hasRole(100);
     }
 
     // User proposals are stored separately from the proposals on a meeting's agenda.
@@ -27,10 +42,27 @@ service cloud.firestore {
       // Shared co-sign links read one proposal; only its owner and management may list proposals.
       allow get: if isProposalType(type) && hasRole(25);
       allow list: if isProposalType(type) && (ownsProposal(userId) || hasRole(100));
-      allow create: if isProposalType(type) && ownsProposal(userId);
-      allow update: if isProposalType(type)
-        && (ownsProposal(userId) || hasRole(100) || (isAttendee() && addsOwnCosignature()));
-      allow delete: if isProposalType(type) && (ownsProposal(userId) || hasRole(100));
+      allow create: if isProposalType(type) && ownsProposal(userId)
+        && request.resource.data.get('cosigners', []) == []
+        && !request.resource.data.keys().hasAny(['verifiedCosigners'])
+        && !exists(endorsementPath(type, userId, proposalId));
+      // The callable owns verified endorsements. Once signed, only submission and review
+      // status may change. Content edits require a fresh proposal and new endorsements.
+      allow update: if isProposalType(type) && (ownsProposal(userId) || hasRole(100))
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['cosigners', 'verifiedCosigners', 'lastEndorsedAt'])
+        && (!exists(endorsementPath(type, userId, proposalId)) || onlyChanges(['submittedAt', 'done']));
+      allow delete: if isProposalType(type) && (ownsProposal(userId) || hasRole(100))
+        && !existsAfter(endorsementPath(type, userId, proposalId));
+    }
+
+    match /proposal/{type}/{userId}/{proposalId}/endorsements/verified {
+      allow get: if isProposalType(type) && hasRole(25);
+      allow delete: if isProposalType(type) && (ownsProposal(userId) || hasRole(100))
+        && !existsAfter(/databases/$(database)/documents/proposal/$(type)/$(userId)/$(proposalId));
+    }
+
+    function endorsementPath(type, userId, proposalId) {
+      return /databases/$(database)/documents/proposal/$(type)/$(userId)/$(proposalId)/endorsements/verified;
     }
 
     function isProposalType(type) {
@@ -39,26 +71,6 @@ service cloud.firestore {
 
     function ownsProposal(userId) {
       return hasRole(25) && request.auth.uid == userId;
-    }
-
-    // A co-signer may append their own class without editing the proposal or earlier signatures.
-    function addsOwnCosignature() {
-      let before = resource.data.get('cosigners', []);
-      let after = request.resource.data.get('cosigners', []);
-      return onlyChanges(['cosigners'])
-        && before is list && after is list
-        && after.size() == before.size() + 1
-        && after == before.concat([after[before.size()]])
-        && isOwnCosigner(after[before.size()]);
-    }
-
-    function isOwnCosigner(cosigner) {
-      return cosigner is map
-        && cosigner.keys().hasAll(['classNum', 'jobTitle', 'name'])
-        && cosigner.keys().hasOnly(['classNum', 'jobTitle', 'name'])
-        && cosigner.classNum == ownClazz()
-        && cosigner.jobTitle is string
-        && cosigner.name is string && cosigner.name.size() > 0;
     }
 
     function hasRole(minRole) {
@@ -77,44 +89,6 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
     }
 
-    function unchanged() {
-      return request.resource.data.diff(resource.data).affectedKeys().size() == 0;
-    }
-
-    // PunchInPage: `participants: arrayUnion(clazz)`. Only the caller's own class may be appended, and
-    // only while the meeting is in progress (`active`, set by the host's 開會 and cleared by 散會), so a
-    // past or future meeting's attendance cannot be rewritten. No class can be removed. Repeating a
-    // punch-in that is already recorded changes nothing and stays allowed. The punch-in passcode is not
-    // part of the write, so it cannot be checked here.
-    function punchesInOwnClass() {
-      let before = resource.data.get('participants', []);
-      let after = request.resource.data.get('participants', []);
-      return onlyChanges(['participants'])
-        && (after == before
-          || (resource.data.get('active', false) == true
-            && !(ownClazz() in before)
-            && after == before.concat([ownClazz()])));
-    }
-
-    // ScheduleAbsencePage: set or clear `absences.<clazz>` for the caller's own class, before the
-    // meeting starts, in the `{ reason, scheduledAt }` shape that meetingConverter reads back.
-    function schedulesOwnAbsence() {
-      let before = resource.data.get('absences', {});
-      let after = request.resource.data.get('absences', {});
-      return onlyChanges(['absences'])
-        && request.time < resource.data.start
-        && after.diff(before).affectedKeys().hasOnly([ownClazz()])
-        && (!(ownClazz() in after) || isAbsence(after[ownClazz()]));
-    }
-
-    function isAbsence(absence) {
-      return absence is map
-        && absence.keys().hasAll(['reason', 'scheduledAt'])
-        && absence.keys().hasOnly(['reason', 'scheduledAt'])
-        && absence.reason is string
-        && absence.scheduledAt is timestamp;
-    }
-
     // AttendeePage: `speakRequests: arrayUnion(clazz)` / `arrayRemove(clazz)` for the caller's own class.
     function togglesOwnSpeakRequest() {
       let before = resource.data.get('speakRequests', []);
@@ -125,40 +99,5 @@ service cloud.firestore {
           || (!(ownClazz() in before) && after == before.concat([ownClazz()])));
     }
 
-    // AttendeePage: `results.<choice>: arrayUnion(clazz)` together with `voters.<clazz>: choice`.
-    // `voters` maps every class that has voted to its choice, so "one vote per class" is a single key
-    // lookup rather than a scan over every choice. The caller's class must have punched in, the
-    // votable must be the one the host has opened, and the class must not be in `voters` yet. The
-    // only change allowed is adding the caller's own class to `voters` and to that one choice's
-    // results. Repeating a vote that is already recorded changes nothing and stays allowed.
-    function castsOwnVote(meetingId, proposalId, votableId) {
-      return unchanged()
-        || (onlyChanges(['results', 'voters'])
-          && isOpenVoteOfPunchedInClass(meetingId, proposalId, votableId)
-          && addsOneOwnVote(ownClazz()));
-    }
-
-    function isOpenVoteOfPunchedInClass(meetingId, proposalId, votableId) {
-      let meeting = get(/databases/$(database)/documents/meetings/$(meetingId)).data;
-      let proposal = get(/databases/$(database)/documents/meetings/$(meetingId)/proposals/$(proposalId)).data;
-      return meeting.get('activeProposal', null) == proposalId
-        && proposal.get('activeVotable', null) == votableId
-        && ownClazz() in meeting.get('participants', []);
-    }
-
-    // A votable written before `voters` existed has no such field and is treated as having no voters.
-    function addsOneOwnVote(clazz) {
-      let votersBefore = resource.data.get('voters', {});
-      let votersAfter = request.resource.data.get('voters', {});
-      let resultsBefore = resource.data.get('results', {});
-      let resultsAfter = request.resource.data.get('results', {});
-      let choice = votersAfter.get(clazz, null);
-      return !(clazz in votersBefore)
-        && votersAfter.diff(votersBefore).affectedKeys().hasOnly([clazz])
-        && choice in resource.data.choices
-        && !(clazz in resultsBefore.get(choice, []))
-        && resultsAfter.diff(resultsBefore).affectedKeys().hasOnly([choice])
-        && resultsAfter[choice] == resultsBefore.get(choice, []).concat([clazz]);
-    }
   }
 }

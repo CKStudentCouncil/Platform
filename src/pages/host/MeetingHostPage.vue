@@ -16,10 +16,10 @@
 </template>
 
 <script lang="ts" setup>
-import type { Meeting} from 'src/ts/models.ts';
-import { meetingCollectionOfCurrentReign, meetingConverter, rawMeetingCollection, Role } from 'src/ts/models.ts';
+import type { MeetingId } from 'src/ts/models.ts';
+import { meetingCollectionOfCurrentReign, meetingConverter, Role } from 'src/ts/models.ts';
 import { computed, ref, watch } from 'vue';
-import { doc, updateDoc } from 'firebase/firestore';
+import { doc, runTransaction, updateDoc } from 'firebase/firestore';
 import { useFirestore } from 'vuefire';
 import { notifyError, notifySuccess } from 'src/ts/utils.ts';
 import { loggedInUserClaims } from 'src/ts/auth.ts';
@@ -31,10 +31,6 @@ const meetings = meetingCollectionOfCurrentReign();
 const canHost = computed(() => loggedInUserClaims.role >= Role.Secretary.valueOf());
 const recordTime = ref(true);
 
-interface MeetingId extends Meeting {
-  id: string;
-}
-
 const meeting = ref(null as MeetingId | null);
 const activeMeeting = ref(null as MeetingId | null | undefined);
 const db = useFirestore();
@@ -44,7 +40,7 @@ watch(
     let found = false;
     meetings.forEach((m) => {
       if (m && m.active) {
-        activeMeeting.value = m as unknown as MeetingId;
+        activeMeeting.value = m;
         found = true;
       }
     });
@@ -76,9 +72,16 @@ async function go() {
 async function adjourn() {
   if (activeMeeting.value) {
     try {
-      await updateDoc(doc(rawMeetingCollection(), activeMeeting.value.id).withConverter(meetingConverter), {
-        active: false,
-        end: new Date(),
+      const meetingRef = doc(db, 'meetings', activeMeeting.value.id);
+      await runTransaction(db, async (transaction) => {
+        const proposalId = (await transaction.get(meetingRef)).get('activeProposal') as string | null | undefined;
+        if (proposalId) {
+          const proposalRef = doc(meetingRef, 'proposals', proposalId);
+          if ((await transaction.get(proposalRef)).exists()) {
+            transaction.update(proposalRef, { activeVotable: null });
+          }
+        }
+        transaction.update(meetingRef, { active: false, activeProposal: null, end: new Date() });
       });
     } catch (e) {
       notifyError('散會失敗', e);

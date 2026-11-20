@@ -11,7 +11,7 @@
 import * as admin from 'firebase-admin';
 admin.initializeApp(); // This is required to run before everything else
 import { addUserWithRole, checkRole, editUserClaims } from './auth';
-import { DRIVE_ROOT_FOLDER_ID, MAX_ATTACHMENT_BYTES } from '../../../shared/constants';
+import { DRIVE_ROOT_FOLDER_ID, MAX_ATTACHMENT_BYTES, ROOT_USER_ID } from '../../../shared/constants';
 import { getCurrentReign, schoolEmailFromSchoolNumber } from '../../../shared/utils';
 import { onCall } from 'firebase-functions/v2/https';
 import { drive_v3, google } from 'googleapis';
@@ -45,21 +45,34 @@ export const bulkAddUser = onCall(globalFunctionOptions, async (request) => {
   return { success: true };
 });
 
+function deletableAccountUid(uid: unknown): string {
+  if (typeof uid !== 'string' || !uid) {
+    throw new https.HttpsError('invalid-argument', 'An account ID is required.');
+  }
+  if (uid === ROOT_USER_ID) {
+    throw new https.HttpsError('permission-denied', 'The root account cannot be deleted.');
+  }
+  return uid;
+}
+
 export const bulkRemoveUser = onCall(globalFunctionOptions, async (request) => {
   await checkRole(request, Role.Chair);
-  const tasks = [];
-  for (const user of request.data.users) {
-    tasks.push(admin.auth().deleteUser(user));
+  if (!Array.isArray(request.data?.users)) {
+    throw new https.HttpsError('invalid-argument', 'A list of account IDs is required.');
   }
-  await Promise.all(tasks);
+  const users = request.data.users.map(deletableAccountUid);
+  await Promise.all(users.map((uid: string) => admin.auth().deleteUser(uid)));
   return { success: true };
 });
 
 export const deleteUser = onCall(globalFunctionOptions, async (request) => {
   await checkRole(request, Role.Chair);
-  await admin.auth().deleteUser(request.data.uid);
+  await admin.auth().deleteUser(deletableAccountUid(request.data?.uid));
   return { success: true };
 });
+
+export { castVote, punchIn, setScheduledAbsence } from './meetings';
+export { cosignProposal } from './proposals';
 
 export const editUser = onCall(globalFunctionOptions, async (request) => {
   await checkRole(request, Role.Chair);

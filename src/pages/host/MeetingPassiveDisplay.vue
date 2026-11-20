@@ -22,7 +22,7 @@
 </template>
 
 <script lang="ts" setup>
-import type { Meeting } from 'src/ts/models.ts';
+import type { MeetingId } from 'src/ts/models.ts';
 import { meetingCollectionOfCurrentReign, rawProposalCollection } from 'src/ts/models.ts';
 import { computed, ref, watch } from 'vue';
 import { doc } from 'firebase/firestore';
@@ -33,10 +33,6 @@ import MeetingProposal from 'pages/host/MeetingProposal.vue';
 import MeetingVote from 'pages/host/MeetingVote.vue';
 
 const meetings = meetingCollectionOfCurrentReign();
-
-interface MeetingId extends Meeting {
-  id: string;
-}
 
 const activeMeeting = ref(null as MeetingId | null | undefined);
 const activeProposalId = ref(null as string | null | undefined);
@@ -52,7 +48,7 @@ watch(
     let found = false;
     meetings.forEach((m) => {
       if (m && m.active) {
-        activeMeeting.value = m as unknown as MeetingId;
+        activeMeeting.value = m;
         found = true;
         if (m.activeProposal) {
           activeProposalId.value = m.activeProposal;

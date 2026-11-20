@@ -160,10 +160,10 @@
 <script lang="ts" setup>
 import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import type { QTableColumn } from 'quasar';
-import { getDocs, doc, updateDoc, deleteDoc, collection, setDoc, getCountFromServer } from 'firebase/firestore';
+import { getDocs, doc, updateDoc, collection, setDoc, getCountFromServer } from 'firebase/firestore';
 import { useFirestore } from 'vuefire';
 import type { ProposalId } from 'src/ts/proposalmodels.ts';
-import { proposalConverter, translateProposalType } from 'src/ts/proposalmodels.ts';
+import { deleteProposalWithEndorsements, proposalConverter, readProposalEndorsements, translateProposalType } from 'src/ts/proposalmodels.ts';
 import { getCurrentReign, notifyError, notifySuccess, generateRandomText, blockJavascriptUrl, getGoogleFileEmbed } from 'src/ts/utils.ts';
 import { getAllUsers, loggedInUser, loggedInUserClaims } from 'src/ts/auth.ts';
 import { Loading } from 'quasar';
@@ -294,12 +294,10 @@ async function loadProposals() {
         const collectionRef = getCollectionRef(type, user.uid);
         const snapshot = await getDocs(collectionRef);
 
-        return snapshot.docs.map((d) => ({
-          id: d.id,
-          ...d.data(),
-          type,
-          userId: user.uid,
-        })) as (ProposalId & { userId: string })[];
+        return Promise.all(snapshot.docs.map(async (d) => {
+          const data = d.data()!;
+          return { ...data, id: d.id, type, userId: user.uid, cosigners: await readProposalEndorsements(d.ref, data) };
+        }));
       }),
     );
 
@@ -375,7 +373,7 @@ async function deleteProposal() {
   try {
     const proposal = proposalToDelete.value;
     const collectionRef = getCollectionRef(proposal.type as ProposalType, proposal.userId);
-    await deleteDoc(doc(collectionRef, proposal.id));
+    await deleteProposalWithEndorsements(doc(collectionRef, proposal.id));
     notifySuccess('刪除提案成功');
     showDeleteDialog.value = false;
     await loadProposals();

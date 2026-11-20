@@ -105,13 +105,9 @@ function updateAttendance() {
       if (!tempAttendance[clazz]) continue;
       tempAttendance[clazz].attendedMeetings++;
     }
-    for (const clazz in meeting.absences) {
+    for (const clazz of meeting.absentClasses) {
       if (!tempAttendance[clazz] || meeting.participants.includes(clazz)) continue;
-      if (meeting.absences[clazz]!.scheduledAt) {
-        tempAttendance[clazz].scheduledAbsence++;
-      } else {
-        tempAttendance[clazz].unscheduledAbsence++;
-      }
+      tempAttendance[clazz].scheduledAbsence++;
     }
     meetingsCount++;
   }

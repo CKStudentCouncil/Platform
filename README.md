@@ -65,3 +65,17 @@ deliberately do not, since they are never deployed. To rotate the token, create 
 new one under [Organization Auth Tokens](https://cksc.sentry.io/settings/auth-tokens/)
 and update the repository secret — an invalid token only downgrades stack trace
 quality, it will not fail the deploy.
+
+## Deploying the meeting and proposal authorization changes
+
+Use a maintenance window. Deploy the Firestore rules and indexes before migrating meetings so the previous recursive read rule cannot expose the new absence documents. Ordinary users regain access to each meeting once it has been migrated.
+
+1. Deploy `firestore:rules,firestore:indexes` from `firebase/`. Wait for the new meeting indexes to finish building.
+2. Build `firebase/functions` with `npm run build`. From that directory, run the migration with Application Default Credentials for the intended project:
+
+   ```sh
+   node lib/firebase/functions/src/scripts/migrate-meeting-access.js PROJECT_ID
+   ```
+
+   Each transaction moves one meeting's absence details to class-specific documents, preserves the attendance summary, and rotates its check-in code. The script can be rerun after interruption. Share fresh QR links for upcoming meetings.
+3. Deploy the Cloud Functions and rebuild and publish the SPA. Existing proposal co-signatures remain in storage as historical data. The app displays verified endorsements only, so pending proposals need fresh co-signatures.

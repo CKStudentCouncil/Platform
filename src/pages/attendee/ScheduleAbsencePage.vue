@@ -5,8 +5,8 @@
       <div class="text-h5">{{ meeting.name }} 請假</div>
       <div class="text-h5">開會時間：{{ meeting.start.toLocaleString() }}</div>
       <q-input v-model="reason" label="請假原因" />
-      <div v-if="meeting.absences && meeting.absences[loggedInUserClaims.clazz]" class="q-gutter-md">
-        <div class="text-h6">你已在 {{ meeting.absences[loggedInUserClaims.clazz]?.scheduledAt.toLocaleString() }} 請假</div>
+      <div v-if="absence" class="q-gutter-md">
+        <div class="text-h6">你已在 {{ absence.scheduledAt.toDate().toLocaleString() }} 請假</div>
         <q-btn color="primary" label="編輯請假原因" @click="scheduleAbsence" />
         <q-btn color="negative" label="取消請假" @click="cancelAbsence()" />
       </div>
@@ -20,13 +20,15 @@
 </template>
 
 <script lang="ts" setup>
-import { rawMeetingCollection } from 'src/ts/models.ts';
+import { rawMeetingCollection, Role } from 'src/ts/models.ts';
+import type { ScheduledAbsence } from 'src/ts/models.ts';
 import { useRoute } from 'vue-router';
 import LoginDialog from 'components/LoginDialog.vue';
 import { computed, ref, watch } from 'vue';
 import { loggedInUser, loggedInUserClaims } from 'src/ts/auth.ts';
-import { useDocument } from 'vuefire';
-import { deleteField, doc, updateDoc } from 'firebase/firestore';
+import { useDocument, useFirestore } from 'vuefire';
+import { doc } from 'firebase/firestore';
+import { useFunction } from 'boot/vuefire';
 import { guardListener } from 'src/ts/firestore.ts';
 import { notifyError, notifySuccess } from 'src/ts/utils.ts';
 
@@ -46,21 +48,23 @@ const reason = ref('');
 const meetingCollection = rawMeetingCollection();
 const meetingRef = computed(() => (loggedInUser.value && meetingId ? doc(meetingCollection, meetingId) : null));
 const meeting = guardListener(useDocument(meetingRef, { reset: true }), 'ScheduleAbsencePage meeting');
+const db = useFirestore();
+const absenceRef = computed(() => {
+  const { role, clazz } = loggedInUserClaims;
+  return loggedInUser.value && meetingId && role >= Role.ClassRep.valueOf() && clazz
+    ? doc(db, 'meetings', meetingId, 'scheduledAbsences', clazz)
+    : null;
+});
+const absence = guardListener(useDocument<ScheduledAbsence>(absenceRef, { reset: true }), 'ScheduleAbsencePage absence');
+const setScheduledAbsence = useFunction('setScheduledAbsence');
 
 watch(loggedInUser, (user) => {
   loginDialog.value = !user;
 });
 
-watch(
-  meeting,
-  (value) => {
-    const absence = value?.absences?.[loggedInUserClaims.clazz];
-    if (absence) {
-      reason.value = absence.reason;
-    }
-  },
-  { deep: true },
-);
+watch(absence, (value) => {
+  reason.value = value?.reason ?? '';
+});
 
 async function scheduleAbsence() {
   if (!reason.value || reason.value.trim().length == 0) {
@@ -68,12 +72,7 @@ async function scheduleAbsence() {
     return;
   }
   try {
-    await updateDoc(doc(meetingCollection, meetingId), {
-      ['absences.' + loggedInUserClaims.clazz]: {
-        reason: reason.value,
-        scheduledAt: new Date(),
-      },
-    });
+    await setScheduledAbsence({ meetingId, reason: reason.value });
     notifySuccess('請假成功');
   } catch (e) {
     // Without this the rejection escaped as an unhandled `permission-denied`,
@@ -84,9 +83,7 @@ async function scheduleAbsence() {
 
 async function cancelAbsence() {
   try {
-    await updateDoc(doc(meetingCollection, meetingId), {
-      ['absences.' + loggedInUserClaims.clazz]: deleteField(),
-    });
+    await setScheduledAbsence({ meetingId, reason: null });
     notifySuccess('已取消請假');
   } catch (e) {
     notifyError('取消請假失敗', e);

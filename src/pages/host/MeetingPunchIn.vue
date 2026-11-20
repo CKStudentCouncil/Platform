@@ -8,7 +8,7 @@
     </q-tabs>
     <div v-if="selectedMeeting" class="row q-ma-md">
       <div class="col-6">
-        <SignInQRCode :passcode="selectedMeeting!.punchInPasscode" />
+        <SignInQRCode :meeting-id="meetingId" />
       </div>
       <div class="col-6">
         <div v-if="!selectedMeeting.registration">
@@ -74,12 +74,10 @@ const props = defineProps({
   },
 });
 const route = useRoute();
-const selectedMeeting = getMeeting((route.params.id as string) ?? props.meetingId);
+const meetingId = computed(() => (route.params.id as string) ?? props.meetingId);
+const selectedMeeting = getMeeting(meetingId);
 const totalMembers = ref(0);
-const absences = computed(() => {
-  const a = selectedMeeting?.value?.absences;
-  return a ? Object.keys(a).length : 0;
-});
+const absences = computed(() => selectedMeeting.value?.absentClasses.length ?? 0);
 const reachedRequirements = computed(() => {
   if (selectedMeeting?.value?.customAttendanceBar) {
     return selectedMeeting.value.participants.length >= selectedMeeting.value.customAttendanceBar;

@@ -40,7 +40,7 @@
         <q-card-section>
           <q-separator class="q-mb-md" />
           <div class="text-h6 q-mb-md">加入連署 <q-btn color="primary" label="加入連署" @click="addCosigner" class="q-ml-md align-right" /></div>
-          <q-input v-model="cosigner.name" label="姓名(不需填寫班級或職稱)" dense class="q-mr-sm" @keyup.enter="addCosigner" />
+          <div class="text-body2">連署將使用您的帳號姓名及班級。</div>
         </q-card-section>
       </q-card>
       <div v-else-if="loading" class="text-center q-mt-xl">
@@ -72,32 +72,21 @@
 <script lang="ts" setup>
 import { ref, onMounted } from 'vue';
 import { useRoute } from 'vue-router';
-import { doc, getDoc, updateDoc, collection } from 'firebase/firestore';
+import { doc, getDoc, collection } from 'firebase/firestore';
 import { useFirestore } from 'vuefire';
+import { useFunction } from 'boot/vuefire';
+import { proposalContentForSigning } from 'app/shared/proposal-signing';
 import type { ProposalId } from 'src/ts/proposalmodels.ts';
-import { proposalConverter, translateProposalType } from 'src/ts/proposalmodels.ts';
+import { proposalConverter, readProposalEndorsements, translateProposalType } from 'src/ts/proposalmodels.ts';
 import { notifyError, notifySuccess, blockJavascriptUrl, getGoogleFileEmbed } from 'src/ts/utils.ts';
 import { loggedInUser, loggedInUserClaims } from 'src/ts/auth.ts';
 import type { PersonRecord } from 'src/ts/proposalmodels.ts';
 
 const route = useRoute();
 const db = useFirestore();
-const proposal = ref<ProposalId | null>(null);
+const proposal = ref<(ProposalId & { ownerId: string }) | null>(null);
 const loading = ref(true);
-const cosigner = ref<PersonRecord>({
-  classNum: (Array.isArray(loggedInUserClaims.clazz) ? loggedInUserClaims.clazz[0] : loggedInUserClaims.clazz) ?? '',
-  jobTitle:
-    loggedInUserClaims.role === 50
-      ? '班代'
-      : loggedInUserClaims.role === 150
-        ? '副議長'
-        : loggedInUserClaims.role === 200
-          ? '議長'
-          : loggedInUserClaims.role === 999
-            ? '議長'
-            : '',
-  name: '',
-});
+const cosignProposal = useFunction('cosignProposal');
 const activeUrl = ref('');
 
 async function loadProposal() {
@@ -110,8 +99,10 @@ async function loadProposal() {
       const collectionRef = collection(db, `proposal/${t}/${userId}/`).withConverter(proposalConverter);
       const docRef = doc(collectionRef, proposalId);
       const snapshot = await getDoc(docRef);
-      if (snapshot.exists()) {
-        proposal.value = { id: snapshot.id, ...snapshot.data()!, type: t };
+      const data = snapshot.data();
+      if (data) {
+        const cosigners = await readProposalEndorsements(docRef, data);
+        proposal.value = { ...data, id: snapshot.id, type: t, ownerId: userId, cosigners };
         break;
       }
     } catch (e) {
@@ -127,39 +118,20 @@ async function addCosigner() {
     return;
   }
   if (!proposal.value) return;
-  if (!cosigner.value.name.trim()) {
-    notifyError('請填寫姓名');
-    return;
-  }
-
-  const newCosigner: PersonRecord = {
-    classNum: (Array.isArray(loggedInUserClaims.clazz) ? loggedInUserClaims.clazz[0] : loggedInUserClaims.clazz) ?? cosigner.value.classNum.trim(),
-    jobTitle:
-      loggedInUserClaims.role === 50
-        ? '班代'
-        : loggedInUserClaims.role === 150
-          ? '副議長'
-          : loggedInUserClaims.role === 200
-            ? '議長'
-            : loggedInUserClaims.role === 999
-              ? '議長'
-              : '',
-    name: cosigner.value.name.trim(),
-  };
-
-  // Check if already cosigned
-  if (proposal.value.cosigners?.some((c) => c.classNum === newCosigner.classNum)) {
+  const currentProposal = proposal.value;
+  if (currentProposal.cosigners?.some((c) => c.classNum === loggedInUserClaims.clazz)) {
     notifyError('您已經連署過此提案');
     return;
   }
 
   try {
-    const collectionRef = collection(db, `proposal/${proposal.value.type}/${route.params.userId as string}/`).withConverter(proposalConverter);
-    const updatedCosigners = [...(proposal.value.cosigners || []), newCosigner];
-    await updateDoc(doc(collectionRef, proposal.value.id), { cosigners: updatedCosigners });
-
-    proposal.value.cosigners = updatedCosigners;
-    cosigner.value = { classNum: '', jobTitle: '', name: '' };
+    const { data } = await cosignProposal({
+      type: currentProposal.type,
+      ownerId: currentProposal.ownerId,
+      proposalId: currentProposal.id,
+      displayedContent: proposalContentForSigning(currentProposal),
+    });
+    currentProposal.cosigners = (data as { cosigners: PersonRecord[] }).cosigners;
     notifySuccess('連署成功');
   } catch (e) {
     notifyError('連署失敗', e);

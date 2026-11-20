@@ -15,7 +15,9 @@
 <script lang="ts" setup>
 import { useRoute, useRouter } from 'vue-router';
 import { ref, watch } from 'vue';
-import { and, arrayUnion, getDocs, query, updateDoc, where } from 'firebase/firestore';
+import { getDocs, query, where } from 'firebase/firestore';
+import { useFunction } from 'boot/vuefire';
+import { MEETING_ACCESS_VERSION } from 'app/shared/meeting-access';
 import { loggedInUser, loggedInUserClaims } from 'src/ts/auth.ts';
 import LoginDialog from 'components/LoginDialog.vue';
 import { rawMeetingCollection } from 'src/ts/models.ts';
@@ -35,6 +37,7 @@ const register = ref(false);
 // Resolved here rather than inside the handlers: `rawMeetingCollection()` calls
 // VueFire's `useFirestore()`, which is only valid inside `setup()`.
 const meetings = rawMeetingCollection();
+const checkIn = useFunction('punchIn');
 
 if (loggedInUserClaims.role === 25) {
   Notify.create({ type: 'negative', message: '其他部門使用者無法簽到。' });
@@ -82,18 +85,13 @@ async function punchIn() {
     return;
   }
   try {
-    const meeting = await getDocs(query(meetings, where('punchInPasscode', '==', passcode.value)));
-    if (meeting.docs.length == 0) {
-      notifyError('簽到碼錯誤');
-      passcode.value = '';
-      return;
-    }
-    await updateDoc(meeting.docs[0]!.ref, {
-      participants: arrayUnion(loggedInUserClaims.clazz),
-    });
-    await router.push('/attendee/' + meeting.docs[0]?.id);
+    const { data } = await checkIn({ passcode: passcode.value });
+    await router.push('/attendee/' + (data as { meetingId: string }).meetingId);
   } catch (e) {
-    notifyError('簽到失敗', e);
+    const code = (e as { code?: string }).code;
+    const invalidCode = code === 'functions/not-found' || code === 'functions/invalid-argument';
+    const inactive = code === 'functions/failed-precondition';
+    notifyError(invalidCode ? '簽到碼錯誤' : inactive ? '此會議未開放簽到' : '簽到失敗', e, { report: !invalidCode && !inactive });
     passcode.value = '';
   }
 }
@@ -104,7 +102,7 @@ async function checkPunchedIn() {
   if (!loggedInUserClaims?.clazz) return;
   try {
     const punchedIn = await getDocs(
-      query(meetings, and(where('participants', 'array-contains', loggedInUserClaims.clazz), where('active', '==', true))),
+      query(meetings, where('accessVersion', '==', MEETING_ACCESS_VERSION), where('participants', 'array-contains', loggedInUserClaims.clazz), where('active', '==', true)),
     );
     if (punchedIn.docs.length != 0) {
       await router.push('/attendee/' + punchedIn.docs[0]?.id);

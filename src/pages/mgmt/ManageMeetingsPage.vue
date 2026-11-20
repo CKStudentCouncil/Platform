@@ -143,12 +143,12 @@ import type { Meeting, MeetingId, Votable } from 'src/ts/models.ts';
 import {
   meetingCollectionOfReign,
   meetingConverter,
-  rawMeetingCollection,
   rawProposalCollection,
   rawVotableCollection,
   Role,
 } from 'src/ts/models.ts';
-import { deleteDoc, doc, getDocs, orderBy, query, setDoc, updateDoc } from 'firebase/firestore';
+import { deleteDoc, doc, getDocs, orderBy, query, runTransaction } from 'firebase/firestore';
+import { generateMeetingPasscode, MEETING_ACCESS_VERSION } from 'app/shared/meeting-access';
 import type { QTableColumn } from 'quasar';
 import { date, Dialog, Loading } from 'quasar';
 import { useFirestore } from 'vuefire';
@@ -204,7 +204,6 @@ function edit(row: any) {
   targetMeeting.reign = row.reign;
   targetMeeting.registration = row.registration;
   targetMeeting.exemptFromAttendance = row.exemptFromAttendance;
-  targetMeeting.punchInPasscode = row.punchInPasscode;
   targetMeeting.customAttendanceBar = row.customAttendanceBar;
 }
 
@@ -222,47 +221,46 @@ function add() {
 async function submit() {
   Loading.show();
   try {
-    if (action.value === 'edit') {
-      // Reassign the passcode if registration status was changed
-      if (targetMeeting.punchInPasscode && targetMeeting.punchInPasscode.startsWith('reg') && !targetMeeting.registration) {
-        targetMeeting.punchInPasscode = generateRandomText(6, 'reg');
-      }
-      if (targetMeeting.punchInPasscode && !targetMeeting.punchInPasscode.startsWith('reg') && targetMeeting.registration) {
-        targetMeeting.punchInPasscode = 'reg' + generateRandomText(3, null);
-      }
-      await updateDoc(doc(db, 'meetings', targetMeeting.id).withConverter(meetingConverter), {
-        name: targetMeeting.name,
-        start: date.extractDate(targetMeeting.startDate + ' ' + targetMeeting.startTime, 'YYYY-MM-DD HH:mm'),
-        reign: targetMeeting.reign,
-        registration: targetMeeting.registration,
-        exemptFromAttendance: targetMeeting.exemptFromAttendance,
-        customAttendanceBar: targetMeeting.customAttendanceBar ? targetMeeting.customAttendanceBar : null,
-        punchInPasscode: targetMeeting.punchInPasscode,
-      });
-    } else if (action.value === 'add') {
-      const d = date.extractDate(targetMeeting.startDate + ' ' + targetMeeting.startTime, 'YYYY-MM-DD HH:mm');
+    const editing = action.value === 'edit';
+    const start = date.extractDate(targetMeeting.startDate + ' ' + targetMeeting.startTime, 'YYYY-MM-DD HH:mm');
+    const meetingId = editing ? targetMeeting.id : date.formatDate(start, 'YYYYMMDD') + '_' + generateRandomText(6, null);
+    const meetingRef = doc(db, 'meetings', meetingId).withConverter(meetingConverter);
+    const checkInRef = doc(db, 'meetingCheckIns', meetingId);
+    const details = {
+      name: targetMeeting.name,
+      start,
+      reign: targetMeeting.reign,
+      registration: !!targetMeeting.registration,
+      exemptFromAttendance: !!targetMeeting.exemptFromAttendance,
+      customAttendanceBar: targetMeeting.customAttendanceBar || null,
+    };
 
-      await setDoc(doc(db, 'meetings', date.formatDate(d, 'YYYYMMDD') + '_' + generateRandomText(6, null)).withConverter(meetingConverter), {
-        active: false,
-        name: targetMeeting.name,
-        participants: [],
-        punchInPasscode: targetMeeting.registration ? 'reg' + generateRandomText(3, null) : generateRandomText(6, 'reg'),
-        signedOff: [],
-        start: d,
-        activeProposal: null,
-        absences: {},
-        reign: targetMeeting.reign,
-        registration: targetMeeting.registration,
-        exemptFromAttendance: targetMeeting.exemptFromAttendance,
-        customAttendanceBar: targetMeeting.customAttendanceBar ? targetMeeting.customAttendanceBar : null,
-      } as unknown as Meeting);
-    }
+    await runTransaction(db, async (transaction) => {
+      const existingCode = editing ? (await transaction.get(checkInRef)).get('passcode') as string | undefined : undefined;
+      if (!existingCode || existingCode.startsWith('reg') !== details.registration) {
+        transaction.set(checkInRef, { passcode: generateMeetingPasscode(details.registration) });
+      }
+      if (editing) {
+        transaction.update(meetingRef, details);
+      } else {
+        transaction.set(meetingRef.withConverter(null), {
+          ...details,
+          active: false,
+          activeProposal: null,
+          participants: [],
+          signedOff: [],
+          absentClasses: [],
+          accessVersion: MEETING_ACCESS_VERSION,
+        });
+      }
+    });
+    action.value = '';
+    notifySuccess('成功更新會議');
   } catch (e) {
     notifyError('更新失敗', e);
+  } finally {
+    Loading.hide();
   }
-  Loading.hide();
-  action.value = '';
-  notifySuccess('成功更新會議');
 }
 
 function del(row: any) {
@@ -286,7 +284,17 @@ function del(row: any) {
         await deleteDoc(proposalDoc.ref);
       }
 
-      await deleteDoc(doc(rawMeetingCollection(), row.id));
+      const meetingRef = doc(db, 'meetings', row.id).withConverter(meetingConverter);
+      await runTransaction(db, async (transaction) => {
+        // Scheduling an absence also updates the meeting, so a concurrent change
+        // forces this transaction to retry with the current class list.
+        const meeting = (await transaction.get(meetingRef)).data();
+        for (const clazz of meeting?.absentClasses ?? []) {
+          transaction.delete(doc(meetingRef.withConverter(null), 'scheduledAbsences', clazz));
+        }
+        transaction.delete(doc(db, 'meetingCheckIns', row.id));
+        transaction.delete(meetingRef);
+      });
     } catch (e) {
       notifyError('刪除失敗', e);
       Loading.hide();
@@ -318,7 +326,7 @@ async function getAttendanceData(meeting: Meeting) {
     }
     if (meeting.participants.includes(clazz)) {
       data.attended.push(clazz);
-    } else if (Object.keys(meeting.absences).includes(clazz)) {
+    } else if (meeting.absentClasses.includes(clazz)) {
       data.scheduledAbsence.push(clazz);
     } else {
       data.absent.push(clazz);

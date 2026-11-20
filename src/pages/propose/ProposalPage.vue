@@ -169,11 +169,13 @@ import { useRouter } from 'vue-router';
 import type { QTableColumn } from 'quasar';
 import { Loading, Notify } from 'quasar';
 import type { Unsubscribe } from 'firebase/firestore';
-import { deleteDoc, doc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
+import { doc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
 import { loggedInUser, loggedInUserClaims, translateRole } from 'src/ts/auth.ts';
 import type { ProposalId, PersonRecord } from 'src/ts/proposalmodels.ts';
 import {
   generateProposalId,
+  deleteProposalWithEndorsements,
+  readProposalEndorsements,
   rawUserProposalCollectionGeneral as collectgeneral,
   rawUserProposalCollectionLaw as collectlaw,
   rawUserProposalCollectionPresentation as collectpresentation,
@@ -212,7 +214,7 @@ const newProposal = ref({
   title: '',
   content: loggedInUserClaims.role >= 50 ? '(提案說明)\n\n綜上，是否有當？敬請公決。' : '',
   type: 'law',
-  proposer: '' as string,
+  proposer: '',
   reign: getCurrentReign(),
   basis: '',
   cosigners: [] as PersonRecord[],
@@ -296,6 +298,7 @@ watch(loggedInUser, (user) => {
 onUnmounted(stopListeners);
 
 function loadProposals(uid: string) {
+  stopListeners();
   proposals.value = [];
   const collections = [
     { ref: collectlaw(uid), type: 'law' },
@@ -304,22 +307,26 @@ function loadProposals(uid: string) {
   ];
 
   collections.forEach(({ ref, type }) => {
-    listeners.push(
-      onSnapshot(
-        ref,
-        (snapshot) => {
-          const docs = snapshot.docs.map((doc) => ({
-            id: doc.id,
-            ...doc.data(),
-            type,
-          }));
-          proposals.value = [...proposals.value.filter((p) => p.type !== type), ...docs];
-        },
-        (error) => {
-          reportListenerError(error, `ProposalPage ${type} proposals`);
-        },
-      ),
+    let generation = 0;
+    const stop = onSnapshot(
+      ref,
+      (snapshot) => {
+        const current = ++generation;
+        void Promise.all(snapshot.docs.map(async (entry) => {
+          const proposal = entry.data()!;
+          return { ...proposal, id: entry.id, type, cosigners: await readProposalEndorsements(entry.ref, proposal) };
+        })).then((docs) => {
+          if (current === generation) proposals.value = [...proposals.value.filter((p) => p.type !== type), ...docs];
+        }).catch((error: unknown) => {
+          if (current === generation) reportListenerError(error, `ProposalPage ${type} endorsements`);
+        });
+      },
+      (error) => reportListenerError(error, `ProposalPage ${type} proposals`),
     );
+    listeners.push(() => {
+      generation++;
+      stop();
+    });
   });
 }
 
@@ -371,19 +378,27 @@ async function createProposal() {
     // Start listening to the proposal for real-time co-signer updates. Tracked
     // alongside the others so it is torn down with them rather than outliving
     // the page.
-    listeners.push(
-      onSnapshot(
-        doc(collectionRef, proposalId),
-        (docSnap) => {
-          if (docSnap.exists()) {
-            currentProposal.value = { id: docSnap.id, ...docSnap.data() };
+    let generation = 0;
+    const stop = onSnapshot(
+      doc(collectionRef, proposalId),
+      (snapshot) => {
+        const current = ++generation;
+        const proposal = snapshot.data();
+        if (!proposal) return;
+        void readProposalEndorsements(snapshot.ref, proposal).then((cosigners) => {
+          if (current === generation && createdProposalId.value === proposalId) {
+            currentProposal.value = { ...proposal, id: snapshot.id, cosigners };
           }
-        },
-        (error) => {
-          reportListenerError(error, 'ProposalPage createdProposal');
-        },
-      ),
+        }).catch((error: unknown) => {
+          if (current === generation) reportListenerError(error, 'ProposalPage createdProposal endorsements');
+        });
+      },
+      (error) => reportListenerError(error, 'ProposalPage createdProposal'),
     );
+    listeners.push(() => {
+      generation++;
+      stop();
+    });
 
     notifySuccess('提案建立成功');
     step.value = loggedInUserClaims.role === 25 ? 3 : 2;
@@ -494,7 +509,7 @@ async function deleteProposal(proposal: ProposalId) {
     else if (proposal.type === 'general') collectionRef = collectgeneral(loggedInUser.value.uid);
     else collectionRef = collectpresentation(loggedInUser.value.uid);
 
-    await deleteDoc(doc(collectionRef, proposal.id));
+    await deleteProposalWithEndorsements(doc(collectionRef, proposal.id));
     notifySuccess('刪除提案成功');
   } catch (e) {
     notifyError('刪除提案失敗', e);

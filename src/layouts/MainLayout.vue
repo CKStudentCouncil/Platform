@@ -38,7 +38,7 @@
           </q-item>
         </div>
         <div v-if="role >= Role.ViceChair" style="max-height: 30vh">
-          <QRPasscode v-for="meeting of activeMeetings" :key="meeting!.name" :passcode="meeting!.punchInPasscode" :size="0.5" />
+          <QRPasscode v-for="meeting of activeMeetings" :key="meeting!.id" :meeting-id="meeting!.id" :size="0.5" />
         </div>
         <q-space />
         <q-item v-if="!loggedInUser" clickable @click="loginDialogOpen = true">

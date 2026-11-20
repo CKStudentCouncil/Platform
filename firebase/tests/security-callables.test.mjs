@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
+import test from 'node:test';
+
+for (const name of ['FIRESTORE_EMULATOR_HOST', 'FIREBASE_AUTH_EMULATOR_HOST']) {
+  assert.match(process.env[name] ?? '', /^(127\.0\.0\.1|localhost):\d+$/, `${name} must point to a local emulator`);
+}
+const project = process.env.GCLOUD_PROJECT ?? 'demo-platform-rules';
+assert.match(project, /^demo-/);
+process.env.GCLOUD_PROJECT = project;
+const requireFunctions = createRequire(new URL('../functions/package.json', import.meta.url));
+const callables = requireFunctions('./lib/firebase/functions/src/index.js');
+const { ROOT_USER_ID } = requireFunctions('./lib/shared/constants.js');
+const { generateMeetingPasscode } = requireFunctions('./lib/shared/meeting-access.js');
+const { proposalContentForSigning } = requireFunctions('./lib/shared/proposal-signing.js');
+const { migrateMeetings } = requireFunctions('./lib/firebase/functions/src/scripts/migrate-meeting-access.js');
+const { initializeApp } = requireFunctions('firebase-admin/app');
+const { getAuth } = requireFunctions('firebase-admin/auth');
+const { getFirestore, Timestamp } = requireFunctions('firebase-admin/firestore');
+const db = getFirestore();
+
+function attendee(data, clazz = '103') {
+  return { auth: { uid: `representative-${clazz}`, token: { role: 50, clazz, realName: `Representative ${clazz}` } }, data };
+}
+
+test('server protects the root account before any bulk deletion and allows normal deletion', async () => {
+  const auth = getAuth();
+  const suffix = randomUUID();
+  const chair = await auth.createUser({ uid: `chair-${suffix}` });
+  const ordinary = await auth.createUser({ uid: `ordinary-${suffix}` });
+  const root = await auth.createUser({ uid: ROOT_USER_ID });
+  await auth.setCustomUserClaims(chair.uid, { role: 200 });
+  const caller = { uid: chair.uid, token: {} };
+  try {
+    await assert.rejects(callables.deleteUser.run({ auth: caller, data: { uid: root.uid } }), { code: 'permission-denied' });
+    await assert.rejects(callables.bulkRemoveUser.run({ auth: caller, data: { users: [ordinary.uid, root.uid] } }), { code: 'permission-denied' });
+    assert.equal((await auth.getUser(ordinary.uid)).uid, ordinary.uid);
+    assert.equal((await auth.getUser(root.uid)).uid, root.uid);
+    await callables.deleteUser.run({ auth: caller, data: { uid: ordinary.uid } });
+    await assert.rejects(auth.getUser(ordinary.uid), { code: 'auth/user-not-found' });
+  } finally {
+    await auth.deleteUsers([chair.uid, ordinary.uid, root.uid]);
+  }
+});
+
+test('check-in requires the current code and meeting state and records only the authenticated class', async () => {
+  const meeting = db.collection('meetings').doc();
+  const passcode = generateMeetingPasscode(true);
+  await meeting.set({ accessVersion: 2, active: true, participants: [] });
+  await db.collection('meetingCheckIns').doc(meeting.id).set({ passcode });
+  await assert.rejects(callables.punchIn.run({ data: { passcode } }), { code: 'unauthenticated' });
+  await assert.rejects(callables.punchIn.run(attendee({ passcode: generateMeetingPasscode(false) })), { code: 'not-found' });
+  const request = attendee({ passcode, clazz: '104' });
+  assert.deepEqual(await callables.punchIn.run(request), { meetingId: meeting.id });
+  await callables.punchIn.run(request);
+  assert.deepEqual((await meeting.get()).get('participants'), ['103']);
+  await meeting.update({ active: false });
+  await assert.rejects(callables.punchIn.run(attendee({ passcode }, '104')), { code: 'failed-precondition' });
+});
+
+test('scheduled absence writes keep details private and the meeting summary consistent', async () => {
+  const meeting = db.collection('meetings').doc();
+  await meeting.set({ accessVersion: 2, start: Timestamp.fromMillis(Date.now() + 60_000), absentClasses: [] });
+  const ownAbsence = meeting.collection('scheduledAbsences').doc('103');
+  await callables.setScheduledAbsence.run(attendee({ meetingId: meeting.id, reason: 'Private reason', clazz: '104' }));
+  assert.equal((await ownAbsence.get()).get('reason'), 'Private reason');
+  assert.deepEqual((await meeting.get()).get('absentClasses'), ['103']);
+  assert.equal((await meeting.get()).get('absences'), undefined);
+  await callables.setScheduledAbsence.run(attendee({ meetingId: meeting.id, reason: 'Updated' }));
+  assert.equal((await ownAbsence.get()).get('reason'), 'Updated');
+  await callables.setScheduledAbsence.run(attendee({ meetingId: meeting.id, reason: null }));
+  assert.equal((await ownAbsence.get()).exists, false);
+  assert.deepEqual((await meeting.get()).get('absentClasses'), []);
+  await meeting.update({ start: Timestamp.fromMillis(Date.now() - 1000) });
+  await assert.rejects(callables.setScheduledAbsence.run(attendee({ meetingId: meeting.id, reason: 'Late' })), { code: 'failed-precondition' });
+});
+
+test('ballots require a live meeting and reject duplicates across all legacy choices', async () => {
+  const meeting = db.collection('meetings').doc();
+  const proposal = meeting.collection('proposals').doc('agenda');
+  const vote = proposal.collection('votables').doc('vote');
+  const request = { meetingId: meeting.id, proposalId: proposal.id, votableId: vote.id, choice: 'no / [second]' };
+  await meeting.set({ active: true, activeProposal: proposal.id, participants: ['103', '104', '105'] });
+  await proposal.set({ activeVotable: vote.id });
+  await vote.set({ choices: ['yes', request.choice], results: { yes: ['103'] } });
+  await assert.rejects(callables.castVote.run(attendee(request)), { code: 'already-exists' });
+  await assert.rejects(callables.castVote.run(attendee(request, '106')), { code: 'permission-denied' });
+  await callables.castVote.run(attendee(request, '104'));
+  const current = await vote.get();
+  assert.deepEqual(current.get('results'), { yes: ['103'], [request.choice]: ['104'] });
+  assert.equal(current.get('voters.104'), request.choice);
+  await meeting.update({ active: false });
+  await assert.rejects(callables.castVote.run(attendee(request, '105')), { code: 'failed-precondition' });
+  assert.deepEqual((await vote.get()).get('results'), current.get('results'));
+});
+
+test('endorsements use the authenticated identity, ignore legacy fields and bind to the displayed proposal', async () => {
+  const ownerId = randomUUID();
+  const proposal = db.collection('proposal').doc('law').collection(ownerId).doc('proposal');
+  const initial = { title: 'Proposal', proposer: 'Author', content: 'Initial content', attachments: [] };
+  await proposal.set({ ...initial, verifiedCosigners: [{ classNum: '999', name: 'Unverified' }] });
+  const request = {
+    type: 'law', ownerId, proposalId: proposal.id, name: 'Unverified', displayedContent: proposalContentForSigning(initial),
+  };
+  await proposal.update({ content: 'Revised content' });
+  await assert.rejects(callables.cosignProposal.run(attendee(request)), { code: 'failed-precondition' });
+  request.displayedContent = proposalContentForSigning({ ...initial, content: 'Revised content' });
+  const expected = [{ classNum: '103', name: 'Representative 103', jobTitle: '班代' }];
+  assert.deepEqual(await callables.cosignProposal.run(attendee(request)), { cosigners: expected });
+  assert.deepEqual((await proposal.collection('endorsements').doc('verified').get()).get('signers'), expected);
+  await assert.rejects(callables.cosignProposal.run(attendee(request)), { code: 'already-exists' });
+});
+
+test('legacy meeting migration preserves absence details and attendance and is safe to rerun', async () => {
+  const migrationProject = 'demo-platform-migration';
+  const migrationDb = getFirestore(initializeApp({ projectId: migrationProject }, 'meeting-migration-test'));
+  const meeting = migrationDb.collection('meetings').doc();
+  const scheduledAt = Timestamp.fromMillis(1700000000000);
+  await meeting.set({ participants: ['101'], registration: true, punchInPasscode: 'regold', absences: { 103: { reason: 'Original', scheduledAt } } });
+  assert.equal(await migrateMeetings(migrationDb), 1);
+  const updated = (await meeting.get()).data();
+  assert.deepEqual(updated, { accessVersion: 2, absentClasses: ['103'], participants: ['101'], registration: true });
+  assert.deepEqual((await meeting.collection('scheduledAbsences').doc('103').get()).data(), { reason: 'Original', scheduledAt });
+  const code = migrationDb.collection('meetingCheckIns').doc(meeting.id);
+  const passcode = (await code.get()).get('passcode');
+  assert.match(passcode, /^reg[0-9a-f]{12}$/);
+  assert.equal(await migrateMeetings(migrationDb), 0);
+  assert.equal((await code.get()).get('passcode'), passcode);
+});

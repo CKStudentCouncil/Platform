@@ -85,7 +85,7 @@ const tableColumns: QTableColumn[] = [
 
 const accounts = ref(null as User[] | null);
 const meetings = meetingCollectionOfCurrentReign();
-const absence_map = reactive({} as Record<string, number>);
+const absence_map = reactive<Record<string, number>>({});
 const requirement = ref(3);
 
 const representativeClazz = ref('');
@@ -121,7 +121,7 @@ function updateAttendance() {
   for (const meeting of meetings.value) {
     if (!meeting || meeting.exemptFromAttendance) continue;
     participants.push(meeting.participants);
-    scheduledAbsences.push(Object.keys(meeting.absences));
+    scheduledAbsences.push(meeting.absentClasses);
   }
 
   participants.reverse();
