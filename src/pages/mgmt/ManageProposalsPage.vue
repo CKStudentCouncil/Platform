@@ -217,6 +217,9 @@ async function rearrange() {
   const tasks = [];
   try {
     for (let i = 0; i < proposals.value.length; i++) {
+      // Only the proposals that actually moved: dragging one item used to rewrite all of them, and each
+      // write is billed and delivered to every listener on the agenda.
+      if (proposals.value[i]!.order === i) continue;
       tasks.push(
         updateDoc(doc(db, `meetings/${meetingId}/proposals`, proposals.value[i]!.id), {
           order: i,

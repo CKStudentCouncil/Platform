@@ -220,6 +220,8 @@ async function rearrange() {
   const tasks = [];
   try {
     for (let i = 0; i < votables.value.length; i++) {
+      // Only the votables that actually moved; see ManageProposalsPage.
+      if ((votables.value[i] as Votable).order === i) continue;
       tasks.push(
         updateDoc(doc(db, `meetings/${meetingId}/proposals/${proposalId}/votables`, (votables.value[i] as any).id), {
           order: i,
