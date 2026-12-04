@@ -56,11 +56,13 @@
 
 <script lang="ts" setup>
 import { useRoute, useRouter } from 'vue-router';
-import { arrayRemove, deleteField, doc, FieldPath, updateDoc } from 'firebase/firestore';
+import { arrayRemove, deleteField, doc, FieldPath, updateDoc, writeBatch } from 'firebase/firestore';
+import { useFirestore } from 'vuefire';
 import { getMeeting, getProposal, getVotable, rawProposalCollection, rawVotableCollection, VotableType } from 'src/ts/models.ts';
 import { computed } from 'vue';
 import { notifyError } from 'src/ts/utils.ts';
 
+const db = useFirestore();
 const route = useRoute();
 const router = useRouter();
 const props = defineProps({
@@ -126,12 +128,18 @@ async function removeVoter(choice: string, voter: string) {
   // whose vote was removed may vote again.
   const results: Record<string, string[]> = selectedVotable.value?.results ?? {};
   const votedElsewhere = Object.entries(results).some(([c, classes]) => c != choice && classes.includes(voter));
-  await updateDoc(
+  // Attendees read the votable once instead of listening to it (every vote used to be delivered to
+  // every attendee). The proposal document is still live for them, so stamp the removal there in the
+  // same batch: the affected class sees it and reloads its vote, and nobody else has to do anything.
+  const batch = writeBatch(db);
+  batch.update(
     doc(rawVotableCollection(meetingId, proposalId), votableId),
     new FieldPath('results', choice),
     arrayRemove(voter),
     ...(votedElsewhere ? [] : [new FieldPath('voters', voter), deleteField()]),
   );
+  batch.update(doc(rawProposalCollection(meetingId), proposalId), { voteRemoved: { clazz: voter, at: Date.now() } });
+  await batch.commit();
 }
 
 async function endVote() {

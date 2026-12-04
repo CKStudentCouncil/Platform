@@ -120,6 +120,8 @@ export interface Proposal extends DocumentType {
   content: string;
   order: number;
   speakRequests: string[];
+  /** Set by the host when it takes a class's vote back, so that class (and only it) reloads its vote. */
+  voteRemoved?: { clazz: string; at: number } | null;
 }
 
 export interface ProposalId extends Proposal {
