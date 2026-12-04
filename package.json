@@ -19,7 +19,7 @@
   "dependencies": {
     "@quasar/extras": "^2.1.0",
     "@sentry/vue": "^11.11.0",
-    "@volar/language-server": "2.4.28",
+    "@volar/language-server": "2.4.31",
     "@vue/language-server": "^3.3.14",
     "exceljs": "^4.4.0",
     "firebase": "^12.19.0",
