@@ -195,7 +195,10 @@ const step = ref(1);
 const cosignLink = ref('');
 const cosignLinkInput = ref<any>(null);
 const createdProposalId = ref('');
-const currentProposal = ref<any>(null);
+// The proposal being created, taken from the collection listeners below. They already deliver its changes
+// (a new co-signer updates the proposal), so it no longer needs a listener of its own, which billed every
+// change to it twice.
+const currentProposal = computed(() => proposals.value.find((proposal) => proposal.id === createdProposalId.value) ?? null);
 const activeUrl = ref('');
 
 const proposalTypes = computed(() => [
@@ -375,31 +378,6 @@ async function createProposal() {
     // Generate cosign link
     cosignLink.value = `${window.location.origin}/proposal/${loggedInUser.value.uid}/${proposalId}/cosign`;
 
-    // Start listening to the proposal for real-time co-signer updates. Tracked
-    // alongside the others so it is torn down with them rather than outliving
-    // the page.
-    let generation = 0;
-    const stop = onSnapshot(
-      doc(collectionRef, proposalId),
-      (snapshot) => {
-        const current = ++generation;
-        const proposal = snapshot.data();
-        if (!proposal) return;
-        void readProposalEndorsements(snapshot.ref, proposal).then((cosigners) => {
-          if (current === generation && createdProposalId.value === proposalId) {
-            currentProposal.value = { ...proposal, id: snapshot.id, cosigners };
-          }
-        }).catch((error: unknown) => {
-          if (current === generation) reportListenerError(error, 'ProposalPage createdProposal endorsements');
-        });
-      },
-      (error) => reportListenerError(error, 'ProposalPage createdProposal'),
-    );
-    listeners.push(() => {
-      generation++;
-      stop();
-    });
-
     notifySuccess('提案建立成功');
     step.value = loggedInUserClaims.role === 25 ? 3 : 2;
   } catch (e) {
@@ -440,7 +418,7 @@ async function copyCosignLink() {
 }
 
 function refreshCurrentProposal() {
-  // The currentProposal is already being updated in real-time via the listener
+  // The currentProposal is already being updated in real-time via the collection listeners
   // This function can be used to manually refresh if needed
   if (currentProposal.value) {
     notifySuccess('提案資訊已更新');
@@ -458,7 +436,6 @@ function submitProposal() {
     notifySuccess('提案已上傳至系統');
     showAddDialog.value = false;
     resetDialog();
-    loadProposals(loggedInUser.value.uid);
   } catch (e) {
     notifyError('上傳失敗', e);
   } finally {
@@ -471,16 +448,12 @@ function laterUpload() {
   notifySuccess('提案已儲存，您可以稍後在「我的提案」中上傳至系統');
   showAddDialog.value = false;
   resetDialog();
-  if (loggedInUser.value) {
-    loadProposals(loggedInUser.value.uid);
-  }
 }
 
 function resetDialog() {
   step.value = 1;
   cosignLink.value = '';
   createdProposalId.value = '';
-  currentProposal.value = null;
   newProposal.value = {
     title: '',
     content: '',
@@ -542,8 +515,8 @@ async function uploadProposalToSystem(proposal: any) {
       done: false, // Keep as not done since it hasn't been reviewed yet
     });
 
+    // No reload: the listeners opened by `loadProposals` are live and deliver this change themselves.
     notifySuccess(`提案「${proposal.title}」已上傳至系統`);
-    loadProposals(loggedInUser.value.uid);
   } catch (e) {
     notifyError('上傳失敗', e);
   } finally {
