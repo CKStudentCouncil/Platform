@@ -21,15 +21,15 @@
 
 <script lang="ts" setup>
 import { rawMeetingCollection, Role } from 'src/ts/models.ts';
-import type { ScheduledAbsence } from 'src/ts/models.ts';
+import type { MeetingId, ScheduledAbsence } from 'src/ts/models.ts';
 import { useRoute } from 'vue-router';
 import LoginDialog from 'components/LoginDialog.vue';
-import { computed, ref, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import { loggedInUser, loggedInUserClaims } from 'src/ts/auth.ts';
 import { useDocument, useFirestore } from 'vuefire';
-import { doc } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 import { useFunction } from 'boot/vuefire';
-import { guardListener } from 'src/ts/firestore.ts';
+import { guardListener, reportListenerError } from 'src/ts/firestore.ts';
 import { notifyError, notifySuccess } from 'src/ts/utils.ts';
 
 const route = useRoute();
@@ -45,9 +45,28 @@ const reason = ref('');
 // The previous shape — `computed(() => getMeeting(id))` — also called a VueFire
 // composable from inside a getter, which opened a fresh listener on every
 // re-evaluation and never tore the old ones down.
+//
+// The meeting is read once, not listened to: this page shows only its name and start time, but the
+// document also holds the attendance and absence lists, which change every time any class punches in
+// or schedules an absence. With a listener, each of those was delivered to every open copy of this page.
 const meetingCollection = rawMeetingCollection();
-const meetingRef = computed(() => (loggedInUser.value && meetingId ? doc(meetingCollection, meetingId) : null));
-const meeting = guardListener(useDocument(meetingRef, { reset: true }), 'ScheduleAbsencePage meeting');
+const meeting = shallowRef<MeetingId | null>(null);
+watch(
+  () => !!loggedInUser.value,
+  async (signedIn) => {
+    if (!signedIn || !meetingId) {
+      meeting.value = null;
+      return;
+    }
+    try {
+      meeting.value = (await getDoc(doc(meetingCollection, meetingId))).data() ?? null;
+    } catch (e) {
+      reportListenerError(e, 'ScheduleAbsencePage meeting');
+      notifyError('無法載入會議資料，請重新整理頁面', e, { report: false });
+    }
+  },
+  { immediate: true },
+);
 const db = useFirestore();
 const absenceRef = computed(() => {
   const { role, clazz } = loggedInUserClaims;
