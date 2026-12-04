@@ -63,7 +63,7 @@
 <script lang="ts" setup>
 import { computed, reactive, ref } from 'vue';
 import type { User } from 'src/ts/models.ts';
-import { getAllUsers, translateRole } from '../../ts/auth.ts';
+import { getAllUsers, invalidateUsersCache, translateRole } from '../../ts/auth.ts';
 import { useFunction } from 'boot/vuefire.ts';
 import type { QTableColumn } from 'quasar';
 import { Dialog, Loading } from 'quasar';
@@ -111,8 +111,10 @@ async function load() {
   // which is how a callable that never got a reply (PLATFORM-G) reached Sentry
   // with no page, no stack and a spinner that never stopped.
   try {
-    for (const acc of await getAllUsers()) {
-      accounts.push(acc);
+    // This is the page that changes accounts, so it always asks the server (which also refreshes the
+    // list the other pages share). Copies, so the rows it edits in place are not the shared ones.
+    for (const acc of await getAllUsers({ fresh: true })) {
+      accounts.push({ ...acc });
     }
   } catch (e) {
     notifyError('載入帳號失敗', e);
@@ -205,16 +207,30 @@ function bulkRemoveUser() {
 
     try {
       await useFunction('bulkRemoveUser')({ users });
+      removeAccountsLocally(users);
     } catch (e) {
       notifyError('刪除失敗', e);
+      // Some of them may have been deleted before it failed, so only here is it worth asking again.
+      await load();
+      return;
     }
-    await load();
     notifySuccess('帳號已批次刪除');
   });
 }
 
+/** The server already did it; reflect that without listing every account again. */
+function removeAccountsLocally(uids: string[]) {
+  invalidateUsersCache();
+  for (const uid of uids) {
+    const index = accounts.findIndex((account) => account.uid === uid);
+    if (index !== -1) accounts.splice(index, 1);
+  }
+}
+
 async function submit() {
   Loading.show();
+  let succeeded = false;
+  let needsReload = false;
   try {
     if (action.value === 'edit') {
       await useFunction('editUser')({
@@ -226,17 +242,33 @@ async function submit() {
           seatNumber: targetUser.seatNumber,
         },
       });
+      // Exactly the fields `editUser` writes, so the row matches what the server now holds.
+      const row = accounts.find((account) => account.uid === targetUser.uid);
+      if (row) {
+        Object.assign(row, {
+          role: targetUser.role,
+          schoolNumber: targetUser.schoolNumber,
+          clazz: targetUser.clazz,
+          seatNumber: targetUser.seatNumber,
+        });
+      } else {
+        needsReload = true;
+      }
     } else if (action.value === 'add') {
       targetUser.email = targetUser.email.trim();
       await useFunction('addUser')(targetUser);
+      // The new account's uid is only known to the server, so a reload is the honest way to show it.
+      needsReload = true;
     }
+    invalidateUsersCache();
+    succeeded = true;
   } catch (e) {
     notifyError('新增失敗', e);
   }
   Loading.hide();
   action.value = '';
-  await load();
-  notifySuccess('成功新增帳號');
+  if (needsReload) await load();
+  if (succeeded) notifySuccess('成功新增帳號');
 }
 
 function del(row: any) {
@@ -257,9 +289,10 @@ function del(row: any) {
     } catch (e) {
       notifyError('刪除失敗', e);
       return;
+    } finally {
+      Loading.hide();
     }
-    Loading.hide();
-    await load();
+    removeAccountsLocally([row.uid]);
     notifySuccess('成功刪除帳號');
   });
 }
