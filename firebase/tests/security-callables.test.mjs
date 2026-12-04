@@ -14,6 +14,7 @@ const callables = requireFunctions('./lib/firebase/functions/src/index.js');
 const { ROOT_USER_ID } = requireFunctions('./lib/shared/constants.js');
 const { generateMeetingPasscode } = requireFunctions('./lib/shared/meeting-access.js');
 const { proposalContentForSigning } = requireFunctions('./lib/shared/proposal-signing.js');
+const { schoolEmailFromSchoolNumber } = requireFunctions('./lib/shared/utils.js');
 const { migrateMeetings } = requireFunctions('./lib/firebase/functions/src/scripts/migrate-meeting-access.js');
 const { initializeApp } = requireFunctions('firebase-admin/app');
 const { getAuth } = requireFunctions('firebase-admin/auth');
@@ -111,6 +112,30 @@ test('repeating a check-in, or editing an absence reason, does not rewrite the m
   assert.equal(await meetingUpdatesDuring(meeting, () => absence(null)), 1);
   assert.equal(await meetingUpdatesDuring(meeting, () => absence(null)), 0);
   assert.deepEqual((await meeting.get()).get('absentClasses'), []);
+});
+
+test('registration needs a running meeting with registration open, and checks the request before reading anything', async () => {
+  const auth = getAuth();
+  const schoolNumber = String(20000000 + Math.floor(Math.random() * 10000000));
+  const data = { clazz: '103', schoolNumber, seatNumber: '7', name: 'Test Student' };
+  const meeting = db.collection('meetings').doc();
+  let created;
+  try {
+    await assert.rejects(callables.register.run({ data: { ...data, clazz: 'abc' } }), { code: 'invalid-argument' });
+    await assert.rejects(callables.register.run({ data }), { code: 'permission-denied' });
+    await meeting.set({ active: true, registration: false });
+    await assert.rejects(callables.register.run({ data }), { code: 'permission-denied' });
+    await meeting.update({ registration: true });
+    assert.deepEqual(await callables.register.run({ data }), { success: true });
+    created = await auth.getUserByEmail(schoolEmailFromSchoolNumber(schoolNumber));
+    assert.equal(created.customClaims.role, 50);
+    assert.equal(created.customClaims.clazz, '103');
+    await meeting.update({ active: false });
+    await assert.rejects(callables.register.run({ data }), { code: 'permission-denied' });
+  } finally {
+    await meeting.update({ active: false }).catch(() => {});
+    if (created) await auth.deleteUser(created.uid);
+  }
 });
 
 test('ballots require a live meeting and reject duplicates across all legacy choices', async () => {

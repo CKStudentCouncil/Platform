@@ -119,12 +119,17 @@ function validateRegistration(data: unknown): User {
   return user as User;
 }
 
-export const register = onCall(globalFunctionOptions, async (request) => {
-  const activeMeeting = await db.collection('meetings').where('active', '==', true).get();
-  if (activeMeeting.size == 0 || !activeMeeting.docs[0]?.data().registration) {
+// Anyone can call this without signing in, so it is capped: a flood of junk requests could otherwise
+// scale it out without limit, each one creating work in Firestore and Auth.
+export const register = onCall({ ...globalFunctionOptions, maxInstances: 10 }, async (request) => {
+  // Checked first, so a malformed request is refused before it costs a Firestore read.
+  const user = validateRegistration(request.data);
+  // Whether any running meeting has registration open. One document is enough to say yes, and a
+  // meeting without the field (or with it false) never matches, so only a match is ever read.
+  const open = await db.collection('meetings').where('active', '==', true).where('registration', '==', true).limit(1).get();
+  if (open.empty) {
     throw new https.HttpsError('permission-denied', 'Registration disabled.');
   }
-  const user = validateRegistration(request.data);
   user.role = Role.ClassRep;
   // Register the school address of this number, never an email the caller picked.
   user.email = schoolEmailFromSchoolNumber(user.schoolNumber);
