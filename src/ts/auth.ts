@@ -64,6 +64,8 @@ export function init() {
 
   auth.onAuthStateChanged((user) => {
     loggedInUser.value = user;
+    // The cached account list belongs to whoever fetched it.
+    invalidateUsersCache();
 
     // Deliberately not `async`: a rejection from an async `onAuthStateChanged`
     // callback has nowhere to go but the global unhandled-rejection hook.
@@ -230,8 +232,35 @@ export function translateRole(role: number | undefined) {
   return '未知';
 }
 
-export async function getAllUsers(): Promise<models.User[]> {
-  return (await useFunction('getAllUsers')()).data as models.User[];
+/**
+ * How long a fetched account list is reused. Ten pages call `getAllUsers` (the five attendance tabs,
+ * the punch-in screen, the exports, ...), and each call is a function invocation that lists every
+ * account, so switching tabs used to repeat the whole thing for data that changes a few times a term.
+ */
+const USERS_CACHE_TTL_MS = 5 * 60 * 1000;
+let usersCache: { uid: string | null; at: number; users: Promise<models.User[]> } | null = null;
+
+/** Forget the cached account list; call after anything that adds, edits or removes an account. */
+export function invalidateUsersCache() {
+  usersCache = null;
+}
+
+/**
+ * @param options.fresh - skip the cache, and replace it with what comes back (for the page that edits accounts)
+ */
+export async function getAllUsers({ fresh = false } = {}): Promise<models.User[]> {
+  const uid = auth?.currentUser?.uid ?? null;
+  if (fresh || !usersCache || usersCache.uid !== uid || Date.now() - usersCache.at >= USERS_CACHE_TTL_MS) {
+    const users = useFunction('getAllUsers')().then((result) => result.data as models.User[]);
+    const entry = { uid, at: Date.now(), users };
+    usersCache = entry;
+    // A failed call must not be remembered, or every page would keep getting the same rejection.
+    users.catch(() => {
+      if (usersCache === entry) usersCache = null;
+    });
+  }
+  // A copy each time: callers sort and extend the array they get back.
+  return [...(await usersCache.users)];
 }
 
 const getAllProposalFunction = useFunction('getAllProposal');
