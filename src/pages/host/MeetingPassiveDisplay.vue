@@ -23,7 +23,7 @@
 
 <script lang="ts" setup>
 import type { MeetingId } from 'src/ts/models.ts';
-import { meetingCollectionOfCurrentReign, rawProposalCollection } from 'src/ts/models.ts';
+import { activeMeetingCollection, rawProposalCollection } from 'src/ts/models.ts';
 import { computed, ref, watch } from 'vue';
 import { doc } from 'firebase/firestore';
 import { useDocument } from 'vuefire';
@@ -32,7 +32,8 @@ import MeetingPunchIn from 'pages/host/MeetingPunchIn.vue';
 import MeetingProposal from 'pages/host/MeetingProposal.vue';
 import MeetingVote from 'pages/host/MeetingVote.vue';
 
-const meetings = meetingCollectionOfCurrentReign();
+// Only the running meeting, not every meeting of the reign: this page never shows any other.
+const meetings = activeMeetingCollection();
 
 const activeMeeting = ref(null as MeetingId | null | undefined);
 const activeProposalId = ref(null as string | null | undefined);

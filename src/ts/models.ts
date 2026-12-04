@@ -97,6 +97,16 @@ export function meetingCollectionOfCurrentReign() {
 }
 
 /**
+ * Just the meeting that is in progress. For a page that only follows the running meeting this is one
+ * document instead of every meeting of the reign. `accessVersion` is in the query so that it stays
+ * within what `firestore.rules` lets roles below Secretary read.
+ */
+export function activeMeetingCollection() {
+  const activeQuery = query(rawMeetingCollection(), where('accessVersion', '==', MEETING_ACCESS_VERSION), where('active', '==', true));
+  return guardListener(useCollection(activeQuery), 'activeMeetingCollection');
+}
+
+/**
  * How long the one-time reads below are reused. The attendance pages are reports over past meetings,
  * but each used to hold a live listener on every meeting of the reign, so every tab switch re-read all
  * of them and every punch-in during a meeting was delivered to every open tab.
