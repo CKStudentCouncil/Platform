@@ -72,18 +72,18 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import type { Proposal, ProposalId } from 'src/ts/models.ts';
+import type { Proposal, ProposalId, Votable } from 'src/ts/models.ts';
 import { getMeeting, rawProposalCollection, rawVotableCollection } from 'src/ts/models.ts';
-import { arrayRemove, arrayUnion, doc, getDocs, updateDoc } from 'firebase/firestore';
+import { arrayRemove, arrayUnion, doc, getDocFromServer, getDocs, updateDoc } from 'firebase/firestore';
 import { useFunction } from 'boot/vuefire';
 import { Loading, QBtn } from 'quasar';
 import { loggedInUser, loggedInUserClaims, translateRole } from 'src/ts/auth.ts';
 import { cleanseName, notifyError, notifySpeakRequests, notifySuccess } from 'src/ts/utils.ts';
 import ProposalDisplay from 'components/ProposalDisplay.vue';
 import { useDocument } from 'vuefire';
-import { guardListener } from 'src/ts/firestore.ts';
+import { guardListener, isRulesDenial, reportListenerError } from 'src/ts/firestore.ts';
 
 const id = useRoute().params.id as string;
 // `/attendee/<id>` is the QR code students scan on the way into the room, so a
@@ -95,26 +95,85 @@ const activeProposalId = ref(null as string | null);
 const activeProposalQ = computed(() => (activeProposalId.value == null ? null : doc(rawProposalCollection(id), activeProposalId.value)));
 const activeProposal = guardListener(useDocument(activeProposalQ, { reset: true }), 'AttendeePage activeProposal');
 const activeVotableId = ref(null as string | null);
-const activeVotableQ = computed(() =>
-  activeVotableId.value == null ? null : doc(rawVotableCollection(id, activeProposalId.value!), activeVotableId.value),
-);
-const activeVotable = guardListener(useDocument(activeVotableQ, { reset: true }), 'AttendeePage activeVotable');
+// The votable is read once per vote, not listened to. Every vote rewrites it, so a live listener
+// delivered each of them to every attendee (about class-count squared reads per vote) for a page that
+// only needs the question, the choices and this class's own vote. The proposal listener above still
+// says when voting starts and ends, and `voteRemoved` on it says when the host took this class's vote back.
+const activeVotable = shallowRef<Votable | null>(null);
+const voted = ref<string | null>(null);
 const selectedChoice = ref(null as string | null);
 const router = useRouter();
 const viewingOtherProposals = ref(false);
 const lastViewingOtherProposals = ref(false);
 const proposals = ref([] as ProposalId[]);
-const voted = computed(() => {
-  if (!activeVotable.value) return false;
-  const results = activeVotable.value.results;
-  for (const [choice, voters] of Object.entries(results)) {
+const propRefs = ref();
+
+function choiceOf(votable: Votable | null): string | null {
+  for (const [choice, voters] of Object.entries(votable?.results ?? {})) {
     if (voters.includes(loggedInUserClaims.clazz)) {
       return choice;
     }
   }
   return null;
+}
+
+const VOTABLE_LOAD_ATTEMPTS = 3;
+let votableLoad = 0;
+
+/**
+ * @param keepCurrent - leave what is on screen alone while refetching (the vote is being re-read, not replaced)
+ */
+async function loadVotable({ keepCurrent = false } = {}) {
+  const load = ++votableLoad;
+  const votableId = activeVotableId.value;
+  const proposalId = activeProposalId.value;
+  if (!keepCurrent || !votableId || !proposalId) {
+    activeVotable.value = null;
+    voted.value = null;
+  }
+  if (!votableId || !proposalId) return;
+  const votableRef = doc(rawVotableCollection(id, proposalId), votableId);
+  // A listener used to ride out a dropped connection by itself; a single read does not, so retry briefly.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const votable = (await getDocFromServer(votableRef)).data() ?? null;
+      if (load !== votableLoad) return;
+      activeVotable.value = votable;
+      voted.value = choiceOf(votable);
+      return;
+    } catch (e) {
+      if (load !== votableLoad) return;
+      if (attempt >= VOTABLE_LOAD_ATTEMPTS || isRulesDenial(e)) {
+        reportListenerError(e, 'AttendeePage activeVotable');
+        notifyError('無法載入投票內容，請重新整理頁面', e, { report: false });
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
+      if (load !== votableLoad) return;
+    }
+  }
+}
+
+watch(activeVotableId, () => {
+  void loadVotable();
 });
-const propRefs = ref();
+
+// The host takes a class's vote back by stamping `voteRemoved` on the proposal (MeetingVote.vue). Only
+// the class it names reloads, and only if it believes it has voted, so one removal costs one read.
+let removalBaseline: { proposalId: string; at: number | null } | null = null;
+
+function reloadVoteIfRemoved(prop: ProposalId) {
+  const at = prop.voteRemoved?.at ?? null;
+  if (removalBaseline?.proposalId !== prop.id) {
+    removalBaseline = { proposalId: prop.id, at };
+    return;
+  }
+  if (at === removalBaseline.at) return;
+  removalBaseline.at = at;
+  if (prop.voteRemoved?.clazz === loggedInUserClaims.clazz && voted.value) {
+    void loadVotable({ keepCurrent: true });
+  }
+}
 onMounted(() => {
   if (!id || id.length == 0) {
     void router.push('/punch_in');
@@ -168,6 +227,7 @@ watch(
         }
       }
       activeVotableId.value = prop.activeVotable;
+      reloadVoteIfRemoved(prop as ProposalId);
       proposals.value = proposals.value.map((p) => {
         if (p.id == prop.id) {
           return prop;
@@ -177,6 +237,7 @@ watch(
       }) as ProposalId[];
     } else {
       activeVotableId.value = null;
+      removalBaseline = null;
     }
   },
   { deep: true },
@@ -189,6 +250,7 @@ async function select(choice: string) {
   if (selectedChoice.value == choice) {
     try {
       await castVote({ meetingId: id, proposalId: activeProposalId.value, votableId: activeVotableId.value, choice });
+      voted.value = choice;
     } catch (e) {
       const error = e as { code?: string; message?: string };
       const expected = voteRejections.includes(error.code ?? '');
