@@ -262,8 +262,3 @@ export async function getAllUsers({ fresh = false } = {}): Promise<models.User[]
   // A copy each time: callers sort and extend the array they get back.
   return [...(await usersCache.users)];
 }
-
-const getAllProposalFunction = useFunction('getAllProposal');
-export async function getAllProposal(): Promise<models.Proposal[]> {
-  return (await getAllProposalFunction()).data as models.Proposal[];
-}
