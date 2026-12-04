@@ -45,6 +45,25 @@ test('server protects the root account before any bulk deletion and allows norma
   }
 });
 
+test('bulk deletion removes every listed account in one pass, tolerating repeats and accounts already gone', async () => {
+  const auth = getAuth();
+  const suffix = randomUUID();
+  const chair = await auth.createUser({ uid: `bulk-chair-${suffix}` });
+  await auth.setCustomUserClaims(chair.uid, { role: 200 });
+  const doomed = await Promise.all([1, 2, 3].map((n) => auth.createUser({ uid: `bulk-${n}-${suffix}` })));
+  const bystander = await auth.createUser({ uid: `bulk-bystander-${suffix}` });
+  const ids = doomed.map((user) => user.uid);
+  try {
+    await assert.rejects(callables.bulkRemoveUser.run({ auth: { uid: chair.uid, token: {} }, data: { users: 'not a list' } }), { code: 'invalid-argument' });
+    const request = { auth: { uid: chair.uid, token: {} }, data: { users: [...ids, ids[0], `bulk-missing-${suffix}`] } };
+    assert.deepEqual(await callables.bulkRemoveUser.run(request), { success: true });
+    for (const uid of ids) await assert.rejects(auth.getUser(uid), { code: 'auth/user-not-found' });
+    assert.equal((await auth.getUser(bystander.uid)).uid, bystander.uid);
+  } finally {
+    await auth.deleteUsers([chair.uid, bystander.uid, ...ids]);
+  }
+});
+
 test('check-in requires the current code and meeting state and records only the authenticated class', async () => {
   const meeting = db.collection('meetings').doc();
   const passcode = generateMeetingPasscode(true);

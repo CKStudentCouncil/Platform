@@ -71,13 +71,25 @@ function deletableAccountUid(uid: unknown): string {
   return uid;
 }
 
+const BULK_DELETE_BATCH = 1000; // the most accounts Auth deletes in one request
+
 export const bulkRemoveUser = onCall(globalFunctionOptions, async (request) => {
   await checkRole(request, Role.Chair);
   if (!Array.isArray(request.data?.users)) {
     throw new https.HttpsError('invalid-argument', 'A list of account IDs is required.');
   }
-  const users = request.data.users.map(deletableAccountUid);
-  await Promise.all(users.map((uid: string) => admin.auth().deleteUser(uid)));
+  // Every ID is checked before any account is touched, so the root account in the middle of a list
+  // protects the rest of it.
+  const users: string[] = [...new Set<string>(request.data.users.map(deletableAccountUid))];
+  // The Admin SDK deletes up to 1000 accounts in one request, instead of one request per account.
+  for (let start = 0; start < users.length; start += BULK_DELETE_BATCH) {
+    const batch = users.slice(start, start + BULK_DELETE_BATCH);
+    const result = await admin.auth().deleteUsers(batch);
+    if (result.failureCount > 0) {
+      logger.error('bulkRemoveUser failed for some accounts', { errors: result.errors.map((e) => ({ index: e.index, message: e.error.message })) });
+      throw new https.HttpsError('internal', `Could not delete ${result.failureCount} of ${batch.length} accounts.`);
+    }
+  }
   return { success: true };
 });
 
