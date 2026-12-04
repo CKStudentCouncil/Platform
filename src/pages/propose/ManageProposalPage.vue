@@ -376,7 +376,8 @@ async function deleteProposal() {
     await deleteProposalWithEndorsements(doc(collectionRef, proposal.id));
     notifySuccess('刪除提案成功');
     showDeleteDialog.value = false;
-    await loadProposals();
+    // Drop the row instead of calling `loadProposals()`, which lists every account's three collections again.
+    proposals.value = proposals.value.filter((p) => !(p.id === proposal.id && p.type === proposal.type && p.userId === proposal.userId));
   } catch (e) {
     notifyError('刪除提案失敗', e);
   }
