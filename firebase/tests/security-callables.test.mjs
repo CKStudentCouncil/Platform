@@ -17,7 +17,7 @@ const { proposalContentForSigning } = requireFunctions('./lib/shared/proposal-si
 const { migrateMeetings } = requireFunctions('./lib/firebase/functions/src/scripts/migrate-meeting-access.js');
 const { initializeApp } = requireFunctions('firebase-admin/app');
 const { getAuth } = requireFunctions('firebase-admin/auth');
-const { getFirestore, Timestamp } = requireFunctions('firebase-admin/firestore');
+const { getFirestore, Timestamp, Transaction } = requireFunctions('firebase-admin/firestore');
 const db = getFirestore();
 
 function attendee(data, clazz = '103') {
@@ -74,6 +74,43 @@ test('scheduled absence writes keep details private and the meeting summary cons
   assert.deepEqual((await meeting.get()).get('absentClasses'), []);
   await meeting.update({ start: Timestamp.fromMillis(Date.now() - 1000) });
   await assert.rejects(callables.setScheduledAbsence.run(attendee({ meetingId: meeting.id, reason: 'Late' })), { code: 'failed-precondition' });
+});
+
+// Firestore does not change a document's updateTime for a write that changes nothing, so a skipped
+// write cannot be told from a repeated one by looking at the data. Count the calls instead.
+async function meetingUpdatesDuring(meeting, action) {
+  const original = Transaction.prototype.update;
+  let updates = 0;
+  Transaction.prototype.update = function update(ref, ...rest) {
+    if (ref.path === meeting.path) updates++;
+    return original.call(this, ref, ...rest);
+  };
+  try {
+    await action();
+  } finally {
+    Transaction.prototype.update = original;
+  }
+  return updates;
+}
+
+test('repeating a check-in, or editing an absence reason, does not rewrite the meeting', async () => {
+  const meeting = db.collection('meetings').doc();
+  const passcode = generateMeetingPasscode(false);
+  await meeting.set({ accessVersion: 2, active: true, participants: [], absentClasses: [], start: Timestamp.fromMillis(Date.now() + 60_000) });
+  await db.collection('meetingCheckIns').doc(meeting.id).set({ passcode });
+
+  assert.equal(await meetingUpdatesDuring(meeting, () => callables.punchIn.run(attendee({ passcode }))), 1);
+  assert.equal(await meetingUpdatesDuring(meeting, () => callables.punchIn.run(attendee({ passcode }))), 0);
+  assert.equal(await meetingUpdatesDuring(meeting, () => callables.punchIn.run(attendee({ passcode }, '104'))), 1);
+  assert.deepEqual((await meeting.get()).get('participants').sort(), ['103', '104']);
+
+  const absence = (reason) => callables.setScheduledAbsence.run(attendee({ meetingId: meeting.id, reason }));
+  assert.equal(await meetingUpdatesDuring(meeting, () => absence('First')), 1);
+  assert.equal(await meetingUpdatesDuring(meeting, () => absence('Second')), 0);
+  assert.equal((await meeting.collection('scheduledAbsences').doc('103').get()).get('reason'), 'Second');
+  assert.equal(await meetingUpdatesDuring(meeting, () => absence(null)), 1);
+  assert.equal(await meetingUpdatesDuring(meeting, () => absence(null)), 0);
+  assert.deepEqual((await meeting.get()).get('absentClasses'), []);
 });
 
 test('ballots require a live meeting and reject duplicates across all legacy choices', async () => {

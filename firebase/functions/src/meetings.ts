@@ -25,7 +25,12 @@ export const punchIn = onCall({ region: FIREBASE_REGION }, async (request) => {
     if (meeting.get('active') !== true) {
       throw new HttpsError('failed-precondition', '此會議未開放簽到');
     }
-    transaction.update(meetingRef, { participants: FieldValue.arrayUnion(clazz) });
+    // Scanning the code again (a reload, a back button, a second phone) used to rewrite the meeting with
+    // nothing changed. That write is still billed, and the meeting is watched by every host screen.
+    const participants = meeting.get('participants');
+    if (!Array.isArray(participants) || !participants.includes(clazz)) {
+      transaction.update(meetingRef, { participants: FieldValue.arrayUnion(clazz) });
+    }
   });
   return { meetingId: meetingRef.id };
 });
@@ -46,12 +51,16 @@ export const setScheduledAbsence = onCall({ region: FIREBASE_REGION }, async (re
     if (meeting.get('accessVersion') !== MEETING_ACCESS_VERSION || !(start instanceof Timestamp) || now.toMillis() >= start.toMillis()) {
       throw new HttpsError('failed-precondition', '此會議目前無法請假');
     }
+    // Editing the reason of an absence already on record changes only its own document; the meeting's
+    // summary list is touched only when this class actually joins or leaves it.
+    const absentClasses = meeting.get('absentClasses');
+    const listed = Array.isArray(absentClasses) && absentClasses.includes(clazz);
     if (reason === null) {
       transaction.delete(absenceRef);
-      transaction.update(meetingRef, { absentClasses: FieldValue.arrayRemove(clazz) });
+      if (listed) transaction.update(meetingRef, { absentClasses: FieldValue.arrayRemove(clazz) });
     } else {
       transaction.set(absenceRef, { reason, scheduledAt: now });
-      transaction.update(meetingRef, { absentClasses: FieldValue.arrayUnion(clazz) });
+      if (!listed) transaction.update(meetingRef, { absentClasses: FieldValue.arrayUnion(clazz) });
     }
   });
   return { success: true };
