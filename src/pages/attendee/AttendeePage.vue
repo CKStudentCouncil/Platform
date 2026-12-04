@@ -284,17 +284,28 @@ async function withdrawSpeakRequest() {
   }
 }
 
+// Opening the list used to re-read every proposal on every click, for every attendee. The list is kept
+// for a few minutes instead; the active proposal inside it stays current through the `activeProposal`
+// watcher above, which is the only one that changes during a meeting.
+const PROPOSAL_LIST_TTL_MS = 3 * 60 * 1000;
+let proposalsFetchedAt = 0;
+
 async function viewOtherProposals() {
-  Loading.show();
-  proposals.value = [];
-  const snapshot = await getDocs(rawProposalCollection(id));
-  snapshot.forEach((doc) => {
-    const proposal = doc.data() as ProposalId;
-    proposals.value.push(proposal);
-  });
-  proposals.value = proposals.value.sort((a, b) => a.order - b.order);
+  if (Date.now() - proposalsFetchedAt >= PROPOSAL_LIST_TTL_MS) {
+    Loading.show();
+    try {
+      const snapshot = await getDocs(rawProposalCollection(id));
+      // `id` is not on `data()` for a plain collection, and the merge in the `activeProposal` watcher matches on it.
+      proposals.value = snapshot.docs.map((entry) => ({ ...entry.data(), id: entry.id }) as ProposalId).sort((a, b) => a.order - b.order);
+      proposalsFetchedAt = Date.now();
+    } catch (e) {
+      notifyError('載入議案失敗', e);
+      return;
+    } finally {
+      Loading.hide();
+    }
+  }
   viewingOtherProposals.value = true;
-  Loading.hide();
 }
 </script>
 
