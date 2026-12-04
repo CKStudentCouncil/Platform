@@ -33,6 +33,8 @@ export interface Proposal {
   cosigners?: PersonRecord[];
   uploadedAt: Date;
   submittedAt?: Date;
+  /** Stamped by the `cosignProposal` function whenever it records an endorsement; absent until then. */
+  lastEndorsedAt?: Timestamp | null;
 }
 
 export interface ProposalId extends Proposal {
@@ -84,9 +86,22 @@ function endorsementRef(proposal: DocumentReference<Proposal | null>) {
   return doc(proposal.withConverter(null), 'endorsements', 'verified');
 }
 
+type Endorsements = { displayedContent?: string; signers?: PersonRecord[] } | undefined;
+// Keyed by the proposal and the moment it was last endorsed, so a newer endorsement is never served from here.
+const endorsementCache = new Map<string, Endorsements>();
+
 export async function readProposalEndorsements(ref: DocumentReference<Proposal | null>, proposal: Proposal): Promise<PersonRecord[]> {
-  const endorsements = (await getDoc(endorsementRef(ref))).data();
-  return endorsements?.displayedContent === proposalContentForSigning(proposal) ? endorsements.signers : [];
+  // The endorsements document is written only by the `cosignProposal` function, which stamps `lastEndorsedAt`
+  // on the proposal in the same transaction. No stamp means no endorsements, and nothing to read: this used to
+  // be one read per proposal, repeated for every proposal on every snapshot of its collection.
+  const stamp = proposal.lastEndorsedAt;
+  if (!stamp) return [];
+  const key = `${ref.path}|${stamp.toMillis()}`;
+  if (!endorsementCache.has(key)) {
+    endorsementCache.set(key, (await getDoc(endorsementRef(ref))).data());
+  }
+  const endorsements = endorsementCache.get(key);
+  return endorsements?.displayedContent === proposalContentForSigning(proposal) ? (endorsements.signers ?? []) : [];
 }
 
 export async function deleteProposalWithEndorsements(ref: DocumentReference<Proposal | null>) {
