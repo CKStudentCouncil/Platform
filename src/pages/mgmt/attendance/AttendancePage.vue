@@ -10,6 +10,7 @@
     <div class="q-ma-md">
       <q-table :columns="columns" :filter="filter" :rows="attendance" :title="`${getCurrentReign()} 班代出席時數`" row-key="name" :loading="loading">
         <template v-slot:top-right>
+          <q-btn :loading="loading" dense flat icon="refresh" round @click="load({ fresh: true })" />
           <q-input v-model="filter" debounce="300" dense placeholder="搜尋">
             <template v-slot:append>
               <q-icon name="search" />
@@ -23,14 +24,14 @@
 
 <script lang="ts" setup>
 import { getAllUsers } from 'src/ts/auth.ts';
-import type { User } from 'src/ts/models.ts';
-import { meetingCollectionOfCurrentReign } from 'src/ts/models.ts';
-import { ref, watch } from 'vue';
+import type { MeetingId, User } from 'src/ts/models.ts';
+import { getMeetingsOfCurrentReign } from 'src/ts/models.ts';
+import { ref } from 'vue';
 import type { QTableColumn } from 'quasar';
 import { getCurrentReign, notifyError } from 'src/ts/utils.ts';
 
 const accounts = ref(null as User[] | null);
-const meetings = meetingCollectionOfCurrentReign();
+const meetings = ref([] as MeetingId[]);
 const attendance = ref([] as AttendanceInfo[]);
 const filter = ref('');
 const loading = ref(true);
@@ -118,22 +119,23 @@ function updateAttendance() {
   attendance.value = Object.values(tempAttendance);
 }
 
-getAllUsers()
-  .then((users) => {
+// A report over past meetings, read once (and shared with the other attendance tabs) rather than
+// listened to; the refresh button asks again, e.g. to watch a meeting that is still going.
+async function load({ fresh = false } = {}) {
+  loading.value = true;
+  try {
+    const [users, reignMeetings] = await Promise.all([getAllUsers({ fresh }), getMeetingsOfCurrentReign({ fresh })]);
     accounts.value = users;
-    watch(
-      meetings,
-      () => {
-        updateAttendance();
-      },
-      { deep: true },
-    );
+    meetings.value = reignMeetings;
     updateAttendance();
-  })
-  .catch((e) => notifyError('載入資料失敗', e))
-  .finally(() => {
+  } catch (e) {
+    notifyError('載入資料失敗', e);
+  } finally {
     loading.value = false;
-  });
+  }
+}
+
+void load();
 </script>
 
 <style scoped></style>

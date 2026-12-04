@@ -13,6 +13,7 @@ import { reactive, ref } from 'vue';
 import { Loading } from 'quasar';
 import type * as models from 'src/ts/models.ts';
 import type { UserClaims } from 'src/ts/models.ts';
+import { invalidateMeetingReportCaches } from 'src/ts/models.ts';
 import { useFunction } from 'boot/vuefire.ts';
 import { notifyError, notifySuccess, schoolEmailFromSchoolNumber } from 'src/ts/utils.ts';
 import { describeAuthError, isCancelledByUser, shouldRetryWithRedirect } from 'src/ts/autherrors.ts';
@@ -64,8 +65,9 @@ export function init() {
 
   auth.onAuthStateChanged((user) => {
     loggedInUser.value = user;
-    // The cached account list belongs to whoever fetched it.
+    // What the reports cached belongs to whoever fetched it.
     invalidateUsersCache();
+    invalidateMeetingReportCaches();
 
     // Deliberately not `async`: a rejection from an async `onAuthStateChanged`
     // callback has nowhere to go but the global unhandled-rejection hook.

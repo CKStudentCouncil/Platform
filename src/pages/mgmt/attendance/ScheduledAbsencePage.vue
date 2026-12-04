@@ -18,6 +18,7 @@
       row-key="name"
     >
       <template v-slot:top-right>
+        <q-btn :loading="loading" dense flat icon="refresh" round @click="load({ fresh: true })" />
         <q-input v-model="filter" debounce="300" dense placeholder="搜尋">
           <template v-slot:append>
             <q-icon name="search" />
@@ -29,20 +30,17 @@
 </template>
 
 <script lang="ts" setup>
-import type { ScheduledAbsence, User } from 'src/ts/models.ts';
-import { meetingCollectionOfCurrentReign } from 'src/ts/models.ts';
-import { computed, ref, watch } from 'vue';
+import type { MeetingId, ScheduledAbsence, User } from 'src/ts/models.ts';
+import { getMeetingsOfCurrentReign, getScheduledAbsences } from 'src/ts/models.ts';
+import { computed, ref } from 'vue';
 import type { QTableColumn } from 'quasar';
 import { getAllUsers } from 'src/ts/auth.ts';
 import { getCurrentReign, notifyError } from 'src/ts/utils.ts';
-import { collection, onSnapshot } from 'firebase/firestore';
-import { useFirestore } from 'vuefire';
-import { reportListenerError } from 'src/ts/firestore';
+import { isRulesDenial } from 'src/ts/firestore';
 
 const accounts = ref(null as User[] | null);
-const db = useFirestore();
-const meetings = meetingCollectionOfCurrentReign();
-const meetingsOptions = computed(() => meetings.value.map((meeting) => meeting?.name));
+const meetings = ref([] as MeetingId[]);
+const meetingsOptions = computed(() => meetings.value.map((meeting) => meeting.name));
 const privateAbsences = ref<Record<string, Map<string, ScheduledAbsence>>>({});
 const loading = ref(true);
 
@@ -107,30 +105,30 @@ const absences = computed(() => {
   return toWrite;
 });
 
-const meetingIdsWithAbsences = computed(() =>
-  accounts.value ? meetings.value.flatMap((meeting) => meeting?.absentClasses.length ? [meeting.id] : []).join('/') : '',
-);
-watch(meetingIdsWithAbsences, (ids, _previous, onCleanup) => {
-  privateAbsences.value = {};
-  if (!ids) return;
-  const stop = ids.split('/').map((id) => onSnapshot(
-    collection(db, 'meetings', id, 'scheduledAbsences'),
-    (snapshot) => {
-      privateAbsences.value[id] = new Map(snapshot.docs.map((absence) => [absence.id, absence.data() as ScheduledAbsence]));
-    },
-    (error) => reportListenerError(error, 'ScheduledAbsencePage absence details'),
-  ));
-  onCleanup(() => stop.forEach((unsubscribe) => unsubscribe()));
-});
-
-getAllUsers()
-  .then((users) => {
+// Read once (and kept for a couple of minutes, shared with the other attendance tabs) rather than
+// listened to: one listener per meeting with absences re-read every absence on each visit. The
+// refresh button asks again, e.g. to see absences scheduled since the page was opened.
+async function load({ fresh = false } = {}) {
+  loading.value = true;
+  try {
+    const [users, reignMeetings] = await Promise.all([getAllUsers({ fresh }), getMeetingsOfCurrentReign({ fresh })]);
+    const details = await Promise.all(
+      reignMeetings
+        .filter((meeting) => meeting.absentClasses.length > 0)
+        .map(async (meeting) => [meeting.id, await getScheduledAbsences(meeting.id, { fresh })] as const),
+    );
     accounts.value = users;
-  })
-  .catch((e) => notifyError('載入資料失敗', e))
-  .finally(() => {
+    meetings.value = reignMeetings;
+    privateAbsences.value = Object.fromEntries(details);
+  } catch (e) {
+    // A refusal by the security rules is a designed outcome, not something to report.
+    notifyError('載入資料失敗', e, { report: !isRulesDenial(e) });
+  } finally {
     loading.value = false;
-  });
+  }
+}
+
+void load();
 </script>
 
 <style scoped></style>

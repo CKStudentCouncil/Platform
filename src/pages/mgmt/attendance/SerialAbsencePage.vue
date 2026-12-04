@@ -18,13 +18,13 @@
 
 <script lang="ts" setup>
 import { getAllUsers } from 'src/ts/auth.ts';
-import { computed, reactive, ref, watch } from 'vue';
-import type { User } from 'src/ts/models.ts';
-import { meetingCollectionOfCurrentReign } from 'src/ts/models.ts';
+import { computed, reactive, ref } from 'vue';
+import type { MeetingId, User } from 'src/ts/models.ts';
+import { getMeetingsOfCurrentReign } from 'src/ts/models.ts';
 import { notifyError } from 'src/ts/utils';
 
 const accounts = ref(null as User[] | null);
-const meetings = meetingCollectionOfCurrentReign();
+const meetings = ref([] as MeetingId[]);
 const absence_map = reactive<Record<string, number>>({});
 const requirement = ref(3);
 const serial_absences = computed(() => {
@@ -63,16 +63,11 @@ function updateAttendance() {
   }
 }
 
-getAllUsers()
-  .then((users) => {
+// Read once and shared with the other attendance tabs, not listened to; reopen the tab to ask again.
+Promise.all([getAllUsers(), getMeetingsOfCurrentReign()])
+  .then(([users, reignMeetings]) => {
     accounts.value = users;
-    watch(
-      meetings,
-      () => {
-        updateAttendance();
-      },
-      { deep: true },
-    );
+    meetings.value = reignMeetings;
     updateAttendance();
   })
   .catch((e) => notifyError('載入資料失敗', e));

@@ -141,6 +141,7 @@
 import { computed, reactive, ref } from 'vue';
 import type { Meeting, MeetingId, Votable } from 'src/ts/models.ts';
 import {
+  invalidateMeetingReportCaches,
   meetingCollectionOfReign,
   meetingConverter,
   rawProposalCollection,
@@ -255,6 +256,7 @@ async function submit() {
       }
     });
     action.value = '';
+    invalidateMeetingReportCaches();
     notifySuccess('成功更新會議');
   } catch (e) {
     notifyError('更新失敗', e);
@@ -301,6 +303,7 @@ function del(row: any) {
       return;
     }
     Loading.hide();
+    invalidateMeetingReportCaches();
     notifySuccess('成功刪除會議');
   });
 }

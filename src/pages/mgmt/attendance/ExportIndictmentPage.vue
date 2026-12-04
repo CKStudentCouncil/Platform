@@ -67,9 +67,9 @@
 
 <script lang="ts" setup>
 import { getAllUsers } from 'src/ts/auth.ts';
-import { computed, reactive, ref, watch } from 'vue';
-import type { User } from 'src/ts/models.ts';
-import { meetingCollectionOfCurrentReign, Role } from 'src/ts/models.ts';
+import { computed, reactive, ref } from 'vue';
+import type { MeetingId, User } from 'src/ts/models.ts';
+import { getMeetingsOfCurrentReign, Role } from 'src/ts/models.ts';
 import { getCurrentReign, notifyError } from 'src/ts/utils';
 import type { QTableColumn } from 'quasar';
 import { copyToClipboard, date, Loading, Notify } from 'quasar';
@@ -84,7 +84,7 @@ const tableColumns: QTableColumn[] = [
 ];
 
 const accounts = ref(null as User[] | null);
-const meetings = meetingCollectionOfCurrentReign();
+const meetings = ref([] as MeetingId[]);
 const absence_map = reactive<Record<string, number>>({});
 const requirement = ref(3);
 
@@ -339,16 +339,11 @@ function exportSpeakerAdvisory(records: SerialAbsenceRecord[]) {
   }
 }
 
-getAllUsers()
-  .then((users) => {
+// Read once and shared with the other attendance tabs, not listened to; reopen the tab to ask again.
+Promise.all([getAllUsers(), getMeetingsOfCurrentReign()])
+  .then(([users, reignMeetings]) => {
     accounts.value = users;
-    watch(
-      meetings,
-      () => {
-        updateAttendance();
-      },
-      { deep: true },
-    );
+    meetings.value = reignMeetings;
     updateAttendance();
   })
   .catch((e) => notifyError('載入資料失敗', e));

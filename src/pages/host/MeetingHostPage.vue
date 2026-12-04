@@ -17,7 +17,7 @@
 
 <script lang="ts" setup>
 import type { MeetingId } from 'src/ts/models.ts';
-import { meetingCollectionOfCurrentReign, meetingConverter, Role } from 'src/ts/models.ts';
+import { invalidateMeetingReportCaches, meetingCollectionOfCurrentReign, meetingConverter, Role } from 'src/ts/models.ts';
 import { computed, ref, watch } from 'vue';
 import { doc, runTransaction, updateDoc } from 'firebase/firestore';
 import { useFirestore } from 'vuefire';
@@ -87,6 +87,8 @@ async function adjourn() {
       notifyError('散會失敗', e);
       return;
     }
+    // The attendance reports kept the meeting as it was while it was still running.
+    invalidateMeetingReportCaches();
     notifySuccess('成功散會');
   }
 }
