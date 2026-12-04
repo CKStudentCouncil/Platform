@@ -14,7 +14,7 @@ import { addUserWithRole, checkRole, editUserClaims } from './auth';
 import { DRIVE_ROOT_FOLDER_ID, MAX_ATTACHMENT_BYTES, ROOT_USER_ID } from '../../../shared/constants';
 import { getCurrentReign, schoolEmailFromSchoolNumber } from '../../../shared/utils';
 import { onCall } from 'firebase-functions/v2/https';
-import { drive_v3, google } from 'googleapis';
+import type { drive_v3 } from 'googleapis';
 import * as Stream from 'stream';
 import { getFirestore } from 'firebase-admin/firestore';
 import { https, logger } from 'firebase-functions';
@@ -23,9 +23,25 @@ import { Role, User } from '../../../shared/models';
 
 // const db = admin.firestore();
 const globalFunctionOptions = { region: 'asia-east1' };
-const auth = new google.auth.GoogleAuth({ keyFile: 'src/credential.json', scopes: ['https://www.googleapis.com/auth/drive.file'] });
-const driveAPI = google.drive({ version: 'v3', auth }) as drive_v3.Drive;
 const db = getFirestore();
+
+// Every function in this codebase starts by loading this file, so anything imported here at the top
+// is paid for by every cold start, including punchIn and castVote. `googleapis` is by far the heaviest
+// thing in it and only uploadAttachment uses it, so it is loaded the first time an upload needs it.
+let driveClient: Promise<drive_v3.Drive> | undefined;
+function getDriveAPI(): Promise<drive_v3.Drive> {
+  driveClient ??= import('googleapis')
+    .then(({ google }) => {
+      const auth = new google.auth.GoogleAuth({ keyFile: 'src/credential.json', scopes: ['https://www.googleapis.com/auth/drive.file'] });
+      return google.drive({ version: 'v3', auth }) as drive_v3.Drive;
+    })
+    .catch((e: unknown) => {
+      // Not remembered: the next upload should try again rather than fail the same way forever.
+      driveClient = undefined;
+      throw e;
+    });
+  return driveClient;
+}
 
 export const addUser = onCall(globalFunctionOptions, async (request) => {
   await checkRole(request, Role.Chair);
@@ -147,8 +163,17 @@ function escapeDriveQueryValue(value: string) {
   return value.replace(/[\\']/g, (match) => `\\${match}`);
 }
 
-async function getOrCreateReignFolder(reign: string) {
-  const folderQuery = await driveAPI.files.list({
+// Looking the folder up is a Drive call per upload for an answer that changes once a term. It is kept for
+// a few minutes per instance (short, so a folder someone deletes or moves is not uploaded into for long).
+const REIGN_FOLDER_TTL_MS = 10 * 60 * 1000;
+const reignFolders = new Map<string, { id: string; at: number }>();
+
+async function getOrCreateReignFolder(drive: drive_v3.Drive, reign: string) {
+  const known = reignFolders.get(reign);
+  if (known && Date.now() - known.at < REIGN_FOLDER_TTL_MS) {
+    return known.id;
+  }
+  const folderQuery = await drive.files.list({
     q: [
       `mimeType = '${FOLDER_MIME_TYPE}'`,
       `name = '${escapeDriveQueryValue(reign)}'`,
@@ -160,9 +185,10 @@ async function getOrCreateReignFolder(reign: string) {
   });
   const existing = folderQuery.data.files?.[0]?.id;
   if (existing) {
+    reignFolders.set(reign, { id: existing, at: Date.now() });
     return existing;
   }
-  const created = await driveAPI.files.create({
+  const created = await drive.files.create({
     requestBody: {
       name: reign,
       mimeType: FOLDER_MIME_TYPE,
@@ -170,7 +196,11 @@ async function getOrCreateReignFolder(reign: string) {
     },
     fields: 'id',
   });
-  return created.data.id ?? DRIVE_ROOT_FOLDER_ID;
+  if (!created.data.id) {
+    return DRIVE_ROOT_FOLDER_ID;
+  }
+  reignFolders.set(reign, { id: created.data.id, at: Date.now() });
+  return created.data.id;
 }
 
 export const uploadAttachment = onCall({ ...globalFunctionOptions, memory: '512MiB' as const, timeoutSeconds: 120 }, async (request) => {
@@ -199,8 +229,9 @@ export const uploadAttachment = onCall({ ...globalFunctionOptions, memory: '512M
   }
 
   try {
-    const folder = await getOrCreateReignFolder(getCurrentReign());
-    const file = await driveAPI.files.create({
+    const drive = await getDriveAPI();
+    const folder = await getOrCreateReignFolder(drive, getCurrentReign());
+    const file = await drive.files.create({
       requestBody: {
         name,
         mimeType,
@@ -210,27 +241,38 @@ export const uploadAttachment = onCall({ ...globalFunctionOptions, memory: '512M
         mimeType,
         body: Stream.Readable.from(body),
       },
-      fields: 'id,webViewLink',
+      fields: 'id,webViewLink,permissions(type,role,emailAddress)',
     });
     const fileId = file.data.id;
     if (!fileId) {
       throw new Error('Drive accepted the upload but returned no file id');
     }
-    await driveAPI.permissions.create({
-      fileId,
-      requestBody: {
-        role: 'reader',
-        type: 'anyone',
-      },
-    });
-    await driveAPI.permissions.create({
-      fileId,
-      requestBody: {
-        role: 'writer',
-        type: 'user',
-        emailAddress: ATTACHMENT_OWNER_EMAIL,
-      },
-    });
+    // A file inherits the sharing of the folder it is created in. Whatever Drive says the new file
+    // already has is not asked for again; anything it does not list (or does not report at all) is
+    // granted exactly as before, so nothing depends on how the folder happens to be shared.
+    const granted = file.data.permissions ?? [];
+    const alreadyPublic = granted.some((p) => p.type === 'anyone' && p.role === 'reader');
+    const alreadyShared = granted.some(
+      (p) => p.type === 'user' && p.emailAddress?.toLowerCase() === ATTACHMENT_OWNER_EMAIL && ['writer', 'fileOrganizer', 'organizer', 'owner'].includes(p.role ?? ''),
+    );
+    // Independent of each other, so they run together instead of one after the other.
+    await Promise.all([
+      alreadyPublic ? undefined : drive.permissions.create({
+        fileId,
+        requestBody: {
+          role: 'reader',
+          type: 'anyone',
+        },
+      }),
+      alreadyShared ? undefined : drive.permissions.create({
+        fileId,
+        requestBody: {
+          role: 'writer',
+          type: 'user',
+          emailAddress: ATTACHMENT_OWNER_EMAIL,
+        },
+      }),
+    ]);
     return { success: true, url: file.data.webViewLink };
   } catch (e) {
     // Anything thrown past this point reaches the browser as an opaque "INTERNAL",
