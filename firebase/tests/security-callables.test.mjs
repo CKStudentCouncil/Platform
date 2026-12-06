@@ -193,6 +193,150 @@ test('endorsements use the authenticated identity, ignore legacy fields and bind
   await assert.rejects(callables.cosignProposal.run(attendee(request)), { code: 'already-exists' });
 });
 
+// ── Account administration: shape validation, and no role above the caller's own ─────────────────────
+
+function newAccount(suffix, overrides = {}) {
+  return {
+    name: 'Test Account',
+    email: `account-${suffix}@example.test`,
+    schoolNumber: '11200123',
+    clazz: '103',
+    seatNumber: '7',
+    role: 50,
+    ...overrides,
+  };
+}
+
+const emailExists = (auth, email) => auth.getUserByEmail(email).then(() => true, () => false);
+
+async function signedInWithRole(auth, uid, role) {
+  await auth.createUser({ uid });
+  await auth.setCustomUserClaims(uid, { role });
+  return { uid, token: {} };
+}
+
+test('adding accounts needs a Chair, checks the shape, and never hands out a role above the caller’s own', async () => {
+  const auth = getAuth();
+  const suffix = randomUUID();
+  const chair = await signedInWithRole(auth, `add-chair-${suffix}`, 200);
+  const secretary = await signedInWithRole(auth, `add-secretary-${suffix}`, 100);
+  const created = [];
+  const email = (name) => {
+    const address = `${name}-${suffix}@example.test`;
+    created.push(address);
+    return address;
+  };
+  try {
+    await assert.rejects(callables.addUser.run({ data: newAccount(suffix) }), { code: 'unauthenticated' });
+    await assert.rejects(callables.addUser.run({ auth: secretary, data: newAccount(suffix, { email: email('too-low') }) }), { code: 'permission-denied' });
+
+    for (const [problem, data] of [
+      ['no email', newAccount(suffix, { email: undefined })],
+      ['an email without @', newAccount(suffix, { email: 'nobody' })],
+      ['a blank name', newAccount(suffix, { name: ' ', email: email('blank') })],
+      ['a class that is not a string', newAccount(suffix, { clazz: 103, email: email('class') })],
+      ['a role that is no role', newAccount(suffix, { role: 7, email: email('no-role') })],
+      ['a role that is not a number', newAccount(suffix, { role: 'Admin', email: email('string-role') })],
+    ]) {
+      await assert.rejects(callables.addUser.run({ auth: chair, data }), { code: 'invalid-argument' }, problem);
+    }
+    await assert.rejects(callables.addUser.run({ auth: chair, data: newAccount(suffix, { role: 999, email: email('admin') }) }), { code: 'permission-denied' });
+    for (const address of created) assert.equal(await emailExists(auth, address), false, `${address} must not exist`);
+
+    const own = email('own');
+    assert.deepEqual(await callables.addUser.run({ auth: chair, data: newAccount(suffix, { role: 200, email: own }) }), { success: true });
+    assert.equal((await auth.getUserByEmail(own)).customClaims.role, 200);
+
+    // A field the form has no business sending, such as a uid, is not passed on.
+    const withUid = email('with-uid');
+    await callables.addUser.run({ auth: chair, data: { ...newAccount(suffix, { email: withUid }), uid: ROOT_USER_ID } });
+    assert.notEqual((await auth.getUserByEmail(withUid)).uid, ROOT_USER_ID);
+  } finally {
+    const users = await Promise.all(created.map((address) => auth.getUserByEmail(address).catch(() => null)));
+    await auth.deleteUsers([chair.uid, secretary.uid, ...users.filter(Boolean).map((user) => user.uid)]);
+  }
+});
+
+test('the root account may hand out any role, including Admin', async () => {
+  const auth = getAuth();
+  const suffix = randomUUID();
+  const root = await auth.createUser({ uid: ROOT_USER_ID });
+  const address = `root-made-${suffix}@example.test`;
+  try {
+    await callables.addUser.run({ auth: { uid: root.uid, token: {} }, data: newAccount(suffix, { role: 999, email: address }) });
+    assert.equal((await auth.getUserByEmail(address)).customClaims.role, 999);
+  } finally {
+    const made = await auth.getUserByEmail(address).catch(() => null);
+    await auth.deleteUsers([root.uid, ...(made ? [made.uid] : [])]);
+  }
+});
+
+test('a batch of accounts is rejected whole when any row is bad', async () => {
+  const auth = getAuth();
+  const suffix = randomUUID();
+  const chair = await signedInWithRole(auth, `batch-chair-${suffix}`, 200);
+  const good = `batch-good-${suffix}@example.test`;
+  const goodAlso = `batch-good-also-${suffix}@example.test`;
+  try {
+    await assert.rejects(callables.bulkAddUser.run({ auth: chair, data: 'not a list' }), { code: 'invalid-argument' });
+    await assert.rejects(
+      callables.bulkAddUser.run({ auth: chair, data: [newAccount(suffix, { email: good }), newAccount(suffix, { email: 'nobody' })] }),
+      { code: 'invalid-argument' },
+    );
+    await assert.rejects(
+      callables.bulkAddUser.run({ auth: chair, data: [newAccount(suffix, { email: good }), newAccount(suffix, { email: goodAlso, role: 999 })] }),
+      { code: 'permission-denied' },
+    );
+    assert.equal(await emailExists(auth, good), false);
+    assert.equal(await emailExists(auth, goodAlso), false);
+
+    assert.deepEqual(await callables.bulkAddUser.run({ auth: chair, data: [newAccount(suffix, { email: good }), newAccount(suffix, { email: goodAlso })] }), { success: true });
+    assert.equal(await emailExists(auth, good), true);
+    assert.equal(await emailExists(auth, goodAlso), true);
+  } finally {
+    const users = await Promise.all([good, goodAlso].map((address) => auth.getUserByEmail(address).catch(() => null)));
+    await auth.deleteUsers([chair.uid, ...users.filter(Boolean).map((user) => user.uid)]);
+  }
+});
+
+test('editing an account changes only the four claims the accounts page edits, within the caller’s own role', async () => {
+  const auth = getAuth();
+  const suffix = randomUUID();
+  const chair = await signedInWithRole(auth, `edit-chair-${suffix}`, 200);
+  const target = await auth.createUser({ uid: `edit-target-${suffix}` });
+  await auth.setCustomUserClaims(target.uid, { role: 50, clazz: '103', seatNumber: '7', schoolNumber: '11200123', realName: 'Original Name' });
+  const claimsOfTarget = async () => (await auth.getUser(target.uid)).customClaims;
+  try {
+    await assert.rejects(callables.editUser.run({ data: { uid: target.uid, claims: { role: 100 } } }), { code: 'unauthenticated' });
+    for (const data of [undefined, { claims: {} }, { uid: ' ', claims: {} }, { uid: target.uid }, { uid: target.uid, claims: { role: 3 } }, { uid: target.uid, claims: { clazz: 103 } }]) {
+      await assert.rejects(callables.editUser.run({ auth: chair, data }), { code: 'invalid-argument' });
+    }
+    await assert.rejects(callables.editUser.run({ auth: chair, data: { uid: target.uid, claims: { role: 999 } } }), { code: 'permission-denied' });
+    assert.equal((await claimsOfTarget()).role, 50);
+
+    assert.deepEqual(await callables.editUser.run({ auth: chair, data: { uid: target.uid, claims: { role: 100, clazz: '104', realName: 'Forged', admin: true } } }), { success: true });
+    assert.deepEqual(await claimsOfTarget(), { role: 100, clazz: '104', seatNumber: '7', schoolNumber: '11200123', realName: 'Original Name' });
+  } finally {
+    await auth.deleteUsers([chair.uid, target.uid]);
+  }
+});
+
+test('reading the account list needs a Secretary', async () => {
+  const auth = getAuth();
+  const suffix = randomUUID();
+  const classRep = await signedInWithRole(auth, `list-rep-${suffix}`, 50);
+  const secretary = await signedInWithRole(auth, `list-secretary-${suffix}`, 100);
+  try {
+    await assert.rejects(callables.getAllUsers.run({ data: {} }), { code: 'unauthenticated' });
+    await assert.rejects(callables.getAllUsers.run({ auth: classRep, data: {} }), { code: 'permission-denied' });
+    const users = await callables.getAllUsers.run({ auth: secretary, data: {} });
+    const listed = users.find((user) => user.uid === secretary.uid);
+    assert.equal(listed.role, 100);
+    assert.deepEqual(Object.keys(listed).sort(), ['clazz', 'email', 'name', 'role', 'schoolNumber', 'seatNumber', 'uid']);
+  } finally {
+    await auth.deleteUsers([classRep.uid, secretary.uid]);
+  }
+});
 test('legacy meeting migration preserves absence details and attendance and is safe to rerun', async () => {
   const migrationProject = 'demo-platform-migration';
   const migrationDb = getFirestore(initializeApp({ projectId: migrationProject }, 'meeting-migration-test'));

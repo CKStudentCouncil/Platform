@@ -1,12 +1,6 @@
 <template>
   <q-page>
-    <q-tabs>
-      <q-route-tab label="檢視班代出席時數" to="/attendance" />
-      <q-route-tab label="列出連續未出席者" to="/attendance/serial_absence" />
-      <q-route-tab label="生成職務訴訟文書" to="/attendance/export_indictment" />
-      <q-route-tab label="列出請假情況" to="/attendance/scheduled_absence" />
-      <q-route-tab label="匯出期末時數與記功嘉獎表" to="/attendance/export" />
-    </q-tabs>
+    <AttendanceTabs />
 
     <q-card flat bordered class="rounded-borders q-ma-md q-pa-md">
       <div class="row q-gutter-md items-center">
@@ -66,16 +60,17 @@
 </template>
 
 <script lang="ts" setup>
-import { getAllUsers } from 'src/ts/auth.ts';
-import { computed, reactive, ref } from 'vue';
-import type { MeetingId, User } from 'src/ts/models.ts';
-import { getMeetingsOfCurrentReign, Role } from 'src/ts/models.ts';
-import { getCurrentReign, notifyError } from 'src/ts/utils';
+import AttendanceTabs from 'components/AttendanceTabs.vue';
+import { Role } from 'app/shared/models';
+import { getCurrentReign } from 'app/shared/utils';
+import { getAllUsers } from 'src/lib/auth';
+import { consecutiveAbsences } from 'src/lib/attendance';
+import { getMeetingsOfCurrentReign } from 'src/lib/models/meeting';
+import { notifyError } from 'src/lib/notify';
+import type { Account } from 'src/lib/models/account';
+import { computed, ref } from 'vue';
 import type { QTableColumn } from 'quasar';
 import { copyToClipboard, date, Loading, Notify } from 'quasar';
-import { useRouter } from 'vue-router';
-
-const router = useRouter();
 
 const tableColumns: QTableColumn[] = [
   { name: 'clazz', label: '班級', field: 'clazz', sortable: true, align: 'left' },
@@ -83,9 +78,8 @@ const tableColumns: QTableColumn[] = [
   { name: 'actions', label: '操作', field: 'actions', align: 'center' },
 ];
 
-const accounts = ref(null as User[] | null);
-const meetings = ref([] as MeetingId[]);
-const absence_map = reactive<Record<string, number>>({});
+const accounts = ref(null as Account[] | null);
+const streaks = ref<Record<string, number>>({});
 const requirement = ref(3);
 
 const representativeClazz = ref('');
@@ -103,7 +97,7 @@ interface SerialAbsenceRecord {
 }
 
 const serial_absences_data = computed(() => {
-  return Object.entries(absence_map)
+  return Object.entries(streaks.value)
     .map(([clazz, count]) => ({ clazz, count }))
     .sort((a, b) => b.count - a.count);
 });
@@ -111,37 +105,6 @@ const serial_absences_data = computed(() => {
 const filtered_serial_absences = computed<SerialAbsenceRecord[]>(() => {
   return serial_absences_data.value.filter((item) => item.count >= requirement.value);
 });
-
-function updateAttendance() {
-  if (!accounts.value) return;
-
-  const participants = [] as string[][];
-  const scheduledAbsences = [] as string[][];
-
-  for (const meeting of meetings.value) {
-    if (!meeting || meeting.exemptFromAttendance) continue;
-    participants.push(meeting.participants);
-    scheduledAbsences.push(meeting.absentClasses);
-  }
-
-  participants.reverse();
-  scheduledAbsences.reverse();
-
-  for (const user of accounts.value) {
-    const clazz = user.clazz;
-    if (!clazz) continue;
-
-    absence_map[clazz] = 0;
-
-    participants.forEach((participant, i) => {
-      if (!participant.includes(clazz) && !scheduledAbsences[i]?.includes(clazz)) {
-        absence_map[clazz]!++;
-      } else {
-        absence_map[clazz] = 0;
-      }
-    });
-  }
-}
 
 function getRepresentativeInfo(clazz: string) {
   const user = accounts.value?.find((u) => u.clazz === clazz && u.role === Role.ClassRep);
@@ -304,8 +267,6 @@ function exportSpeakerAdvisory(records: SerialAbsenceRecord[]) {
 
   Loading.show();
   try {
-    const defendant = getRepresentativeInfo(record.clazz);
-
     const contentHTML = `
 <p>一、由於貴班之班級代表受職務訴訟，依據<link url="https://law.cksc.tw/legislation/SC006#8">臺北市立建國高級中學班聯會班級代表行為法第七條第5項</link>貴班應選舉一名代理班級代表。</p>
 <p>二、根據臺北市立建國高級中學班聯會班級代表行為法第七條第5項，受職務訴訟之班級代表不得任代理班級代表，請貴班於選舉時留意。</p>
@@ -343,8 +304,7 @@ function exportSpeakerAdvisory(records: SerialAbsenceRecord[]) {
 Promise.all([getAllUsers(), getMeetingsOfCurrentReign()])
   .then(([users, reignMeetings]) => {
     accounts.value = users;
-    meetings.value = reignMeetings;
-    updateAttendance();
+    streaks.value = consecutiveAbsences(users, reignMeetings);
   })
   .catch((e) => notifyError('載入資料失敗', e));
 </script>

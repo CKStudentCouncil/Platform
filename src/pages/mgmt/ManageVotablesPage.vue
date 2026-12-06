@@ -55,17 +55,18 @@
 
 <script lang="ts" setup>
 import { VueDraggable } from 'vue-draggable-plus';
-import type { Votable} from 'src/ts/models.ts';
-import { rawVotableCollection, votableCollection, VotableType } from 'src/ts/models.ts';
+import { isMissingDocument } from 'src/lib/errors/firestore-errors';
+import { rawVotableCollection, votableCollection, VotableType } from 'src/lib/models/agenda';
+import { notifyError, notifySuccess } from 'src/lib/notify';
+import { generateRandomText } from 'src/lib/text';
+import type { Votable } from 'src/lib/models/agenda';
 import { useRoute, useRouter } from 'vue-router';
 import { computed, reactive, ref } from 'vue';
 import { useFirestore } from 'vuefire';
 import { Dialog, Loading } from 'quasar';
 import { deleteDoc, doc, setDoc, updateDoc } from 'firebase/firestore';
-import { generateRandomText, notifyError, notifySuccess } from 'src/ts/utils.ts';
-import { isMissingDocument } from 'src/ts/firestore.ts';
 import ListEditor from 'components/ListEditor.vue';
-import { exportVotingData } from 'pages/mgmt/common.ts';
+import { exportVotingData } from 'src/lib/voting-export';
 
 const props = defineProps({
   meetingId: {
@@ -180,8 +181,9 @@ function del(id: string) {
     } catch (e) {
       notifyError('刪除失敗', e);
       return;
+    } finally {
+      Loading.hide();
     }
-    Loading.hide();
     notifySuccess('成功刪除投票案件');
   });
 }
@@ -203,7 +205,7 @@ async function submit() {
     if (action.value === 'edit') {
       await updateDoc(doc(db, `meetings/${meetingId}/proposals/${proposalId}/votables`, target.id), data);
     } else if (action.value === 'add') {
-      await setDoc(doc(db, `meetings/${meetingId}/proposals/${proposalId}/votables`, generateRandomText(6, null)), data);
+      await setDoc(doc(db, `meetings/${meetingId}/proposals/${proposalId}/votables`, generateRandomText(6)), data);
     }
   } catch (e) {
     notifyError('更新失敗', e);
@@ -220,7 +222,7 @@ async function rearrange() {
   const tasks = [];
   try {
     for (let i = 0; i < votables.value.length; i++) {
-      // Only the votables that actually moved; see ManageProposalsPage.
+      // Only the votables that actually moved; see ManageAgendaPage.
       if ((votables.value[i] as Votable).order === i) continue;
       tasks.push(
         updateDoc(doc(db, `meetings/${meetingId}/proposals/${proposalId}/votables`, (votables.value[i] as any).id), {

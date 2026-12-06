@@ -1,0 +1,88 @@
+name: CI
+
+# What every change has to pass before it is merged. Deploys live in their own workflows and do not
+# run these checks again, so a green run here is the gate. The same commands run locally:
+#   yarn verify             lint, both type checks, both unit test suites and the build
+#   yarn test:emulators     the callable and security-rules tests, against the Firebase emulators
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: App (lint, types, unit tests, build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.x'
+          cache: 'yarn'
+      - run: yarn install --frozen-lockfile
+      - run: yarn lint
+      - run: yarn typecheck
+      - run: yarn test
+      # No SENTRY_AUTH_TOKEN: this build is only checked, never deployed, so it uploads no source maps.
+      - run: yarn build
+
+  functions:
+    name: Cloud Functions (build, lint, types, unit tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.x'
+          cache: 'yarn'
+          cache-dependency-path: |
+            yarn.lock
+            firebase/functions/yarn.lock
+      # The tests are run by the root Vitest, which needs the root packages. Keep the install script
+      # (`quasar prepare`): it writes `.quasar/tsconfig.json`, which the root tsconfig extends and which
+      # Vitest falls back to for a test file that no tsconfig under `firebase/functions` covers.
+      - run: yarn install --frozen-lockfile
+      - name: Install the functions' packages
+        run: yarn install --frozen-lockfile
+        working-directory: firebase/functions
+      - name: Build
+        run: yarn build
+        working-directory: firebase/functions
+      - name: Lint
+        run: yarn lint
+        working-directory: firebase/functions
+      - name: Type-check, tests included
+        run: yarn typecheck
+        working-directory: firebase/functions
+      - run: yarn test:functions
+
+  emulators:
+    name: Emulator tests (callables, security rules)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.x'
+          cache: 'yarn'
+          cache-dependency-path: firebase/functions/yarn.lock
+      # The Firestore emulator is a Java program.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install the Firebase CLI
+        run: npm install --global firebase-tools@15
+      - name: Install the functions' packages
+        run: yarn install --frozen-lockfile
+        working-directory: firebase/functions
+      # Builds the functions first (the tests load the compiled files), then runs both suites on one
+      # set of emulators, one file at a time, on ports that cannot clash with a developer's own.
+      - run: yarn test:emulators

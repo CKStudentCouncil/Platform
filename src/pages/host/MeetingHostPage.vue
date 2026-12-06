@@ -1,10 +1,5 @@
 <template>
-  <q-tabs align="left">
-    <q-route-tab :to="`/meeting_host`" label="開會" />
-    <q-route-tab :to="`/meeting_host/passive`" label="開會投影" />
-    <q-route-tab v-if="activeMeeting" :to="`/meeting_host/${activeMeeting!.id}`" label="開放簽到" />
-    <q-route-tab v-if="activeMeeting" :to="`/meeting_host/${activeMeeting!.id}/agenda`" label="審理議案" />
-  </q-tabs>
+  <HostTabs :meeting-id="activeMeeting?.id" />
   <q-page class="q-gutter-sm" padding>
     <div v-if="!canHost" class="text-negative">請先以秘書以上身分登入才能開會或散會（若剛調整過身分，請重新登入）</div>
     <span v-if="activeMeeting != null">開會中：{{ activeMeeting.name }}</span>
@@ -16,15 +11,25 @@
 </template>
 
 <script lang="ts" setup>
-import type { MeetingId } from 'src/ts/models.ts';
-import { invalidateMeetingReportCaches, meetingCollectionOfCurrentReign, meetingConverter, Role } from 'src/ts/models.ts';
+import HostTabs from 'components/HostTabs.vue';
+import { Role } from 'app/shared/models';
+import { loggedInUserClaims } from 'src/lib/auth';
+import { activeMeetingCollection, getMeetingsOfCurrentReign, invalidateMeetingReportCaches, meetingConverter } from 'src/lib/models/meeting';
+import { notifyError, notifySuccess } from 'src/lib/notify';
+import type { MeetingId } from 'src/lib/models/meeting';
 import { computed, ref, watch } from 'vue';
 import { doc, runTransaction, updateDoc } from 'firebase/firestore';
 import { useFirestore } from 'vuefire';
-import { notifyError, notifySuccess } from 'src/ts/utils.ts';
-import { loggedInUserClaims } from 'src/ts/auth.ts';
 
-const meetings = meetingCollectionOfCurrentReign();
+// The picker's choices are read once. What is followed live is only the meeting that is running (one
+// document), which drives the header, the tabs and the adjourn button.
+const meetings = ref<MeetingId[]>([]);
+getMeetingsOfCurrentReign()
+  .then((reignMeetings) => {
+    meetings.value = reignMeetings;
+  })
+  .catch((e: unknown) => notifyError('載入會議失敗', e));
+const runningMeetings = activeMeetingCollection();
 // `firestore.rules` lets only the Secretary and above write to a meeting. The page has no route
 // guard, and a signed-out tab can still be holding the meeting list it loaded earlier, so without
 // this the buttons stay live for a session that can only be refused.
@@ -35,10 +40,10 @@ const meeting = ref(null as MeetingId | null);
 const activeMeeting = ref(null as MeetingId | null | undefined);
 const db = useFirestore();
 watch(
-  meetings,
-  (meetings) => {
+  runningMeetings,
+  (running) => {
     let found = false;
-    meetings.forEach((m) => {
+    running.forEach((m) => {
       if (m && m.active) {
         activeMeeting.value = m;
         found = true;

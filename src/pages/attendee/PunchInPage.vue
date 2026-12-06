@@ -18,13 +18,13 @@ import { ref, watch } from 'vue';
 import { getDocs, query, where } from 'firebase/firestore';
 import { useFunction } from 'boot/vuefire';
 import { MEETING_ACCESS_VERSION } from 'app/shared/meeting-access';
-import { loggedInUser, loggedInUserClaims } from 'src/ts/auth.ts';
+import { loggedInUser, loggedInUserClaims } from 'src/lib/auth';
+import { isRulesDenial, reportListenerError } from 'src/lib/errors/firestore-errors';
+import { rawMeetingCollection } from 'src/lib/models/meeting';
+import { notifyError } from 'src/lib/notify';
+import { loadQrDecoder } from 'src/lib/qr-scanner';
 import LoginDialog from 'components/LoginDialog.vue';
-import { rawMeetingCollection } from 'src/ts/models.ts';
 import { QrcodeStream } from 'vue-qrcode-reader';
-import { notifyError } from 'src/ts/utils.ts';
-import { isRulesDenial, reportListenerError } from 'src/ts/firestore.ts';
-import { loadQrDecoder } from 'src/ts/qrscanner.ts';
 import { Notify } from 'quasar';
 
 const passcode = ref((useRoute().params.passcode as string | undefined) ?? '');
@@ -64,7 +64,7 @@ async function submit() {
 
 // The decoder is fetched before the camera opens, so a phone that cannot get it
 // is told to type the code instead of being left with a live camera that never
-// reads anything. See `src/ts/qrscanner.ts`. Not reported: it is the phone's
+// reads anything. See `src/lib/qr-scanner.ts`. Not reported: it is the phone's
 // connection, or a tab left open across a deploy, and reloading fixes both.
 async function startScanning() {
   loadingScanner.value = true;

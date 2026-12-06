@@ -3,12 +3,13 @@ import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { FIREBASE_REGION } from '../../../shared/constants';
 import { Role } from '../../../shared/models';
 import { proposalContentForSigning } from '../../../shared/proposal-signing';
+import { isProposalType } from '../../../shared/proposal-types';
 import { attendeeIdentity, isDocumentId } from './attendee';
 
 export const cosignProposal = onCall({ region: FIREBASE_REGION }, async (request) => {
   const { clazz, role, realName } = attendeeIdentity(request);
   const { type, ownerId, proposalId, displayedContent } = request.data ?? {};
-  if (!['law', 'general', 'presentation'].includes(type) || !isDocumentId(ownerId) || !isDocumentId(proposalId) || typeof displayedContent !== 'string') {
+  if (!isProposalType(type) || !isDocumentId(ownerId) || !isDocumentId(proposalId) || typeof displayedContent !== 'string') {
     throw new HttpsError('invalid-argument', '提案資料無效');
   }
   if (typeof realName !== 'string' || !realName.trim()) {

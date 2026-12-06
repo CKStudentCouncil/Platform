@@ -74,16 +74,18 @@
 <script lang="ts" setup>
 import { computed, onMounted, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import type { Proposal, ProposalId, Votable } from 'src/ts/models.ts';
-import { getMeeting, rawProposalCollection, rawVotableCollection } from 'src/ts/models.ts';
+import { loggedInUser, loggedInUserClaims, translateRole } from 'src/lib/auth';
+import { guardListener, isRulesDenial, reportListenerError } from 'src/lib/errors/firestore-errors';
+import { rawProposalCollection, rawVotableCollection } from 'src/lib/models/agenda';
+import { getMeeting } from 'src/lib/models/meeting';
+import { notifyError, notifySpeakRequests, notifySuccess } from 'src/lib/notify';
+import { cleanseName } from 'src/lib/text';
+import type { AgendaProposal, AgendaProposalId, Votable } from 'src/lib/models/agenda';
 import { arrayRemove, arrayUnion, doc, getDocFromServer, getDocs, updateDoc } from 'firebase/firestore';
 import { useFunction } from 'boot/vuefire';
 import { Loading, QBtn } from 'quasar';
-import { loggedInUser, loggedInUserClaims, translateRole } from 'src/ts/auth.ts';
-import { cleanseName, notifyError, notifySpeakRequests, notifySuccess } from 'src/ts/utils.ts';
 import ProposalDisplay from 'components/ProposalDisplay.vue';
 import { useDocument } from 'vuefire';
-import { guardListener, isRulesDenial, reportListenerError } from 'src/ts/firestore.ts';
 
 const id = useRoute().params.id as string;
 // `/attendee/<id>` is the QR code students scan on the way into the room, so a
@@ -105,7 +107,7 @@ const selectedChoice = ref(null as string | null);
 const router = useRouter();
 const viewingOtherProposals = ref(false);
 const lastViewingOtherProposals = ref(false);
-const proposals = ref([] as ProposalId[]);
+const proposals = ref([] as AgendaProposalId[]);
 const propRefs = ref();
 
 function choiceOf(votable: Votable | null): string | null {
@@ -162,7 +164,7 @@ watch(activeVotableId, () => {
 // the class it names reloads, and only if it believes it has voted, so one removal costs one read.
 let removalBaseline: { proposalId: string; at: number | null } | null = null;
 
-function reloadVoteIfRemoved(prop: ProposalId) {
+function reloadVoteIfRemoved(prop: AgendaProposalId) {
   const at = prop.voteRemoved?.at ?? null;
   if (removalBaseline?.proposalId !== prop.id) {
     removalBaseline = { proposalId: prop.id, at };
@@ -201,7 +203,7 @@ watch(
   (prop, prevProp) => {
     if (prop) {
       // Speak request notification
-      notifySpeakRequests(prop as Proposal, prevProp as Proposal);
+      notifySpeakRequests(prop as AgendaProposal, prevProp as AgendaProposal);
       // Close dialogs when voting starts
       if (prop.activeVotable && !activeVotableId.value) {
         if (viewingOtherProposals.value) {
@@ -227,14 +229,14 @@ watch(
         }
       }
       activeVotableId.value = prop.activeVotable;
-      reloadVoteIfRemoved(prop as ProposalId);
+      reloadVoteIfRemoved(prop as AgendaProposalId);
       proposals.value = proposals.value.map((p) => {
         if (p.id == prop.id) {
           return prop;
         } else {
           return p;
         }
-      }) as ProposalId[];
+      }) as AgendaProposalId[];
     } else {
       activeVotableId.value = null;
       removalBaseline = null;
@@ -296,7 +298,7 @@ async function viewOtherProposals() {
     try {
       const snapshot = await getDocs(rawProposalCollection(id));
       // `id` is not on `data()` for a plain collection, and the merge in the `activeProposal` watcher matches on it.
-      proposals.value = snapshot.docs.map((entry) => ({ ...entry.data(), id: entry.id }) as ProposalId).sort((a, b) => a.order - b.order);
+      proposals.value = snapshot.docs.map((entry) => ({ ...entry.data(), id: entry.id }) as AgendaProposalId).sort((a, b) => a.order - b.order);
       proposalsFetchedAt = Date.now();
     } catch (e) {
       notifyError('載入議案失敗', e);

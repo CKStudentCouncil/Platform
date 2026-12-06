@@ -1,8 +1,8 @@
 import { defineBoot } from '#q-app';
 import * as Sentry from '@sentry/vue';
-import { SENTRY_DSN } from '../../shared/constants';
-import { isChunkLoadError, isReloadingForNewVersion } from 'src/ts/chunkerrors.ts';
-import { isUnhandledTransportFailure } from 'src/ts/networkerrors.ts';
+import { SENTRY_DSN } from 'app/shared/constants';
+import { isChunkLoadError, isReloadingForNewVersion } from 'src/lib/errors/chunk-errors';
+import { isUnhandledTransportFailure } from 'src/lib/errors/network-errors';
 
 const isDev = import.meta.env.DEV;
 
@@ -36,7 +36,8 @@ export default defineBoot(({ app, router }) => {
       }),
     ],
 
-    tracesSampleRate: 1.0,
+    // One trace in four: enough to see which routes are slow without sending a trace for every page load.
+    tracesSampleRate: 0.25,
     // `tracePropagationTargets` is intentionally left at its same-origin
     // default. Firebase endpoints (Firestore, Storage, Cloud Functions) reject
     // the `sentry-trace`/`baggage` headers during CORS preflight, so adding
@@ -46,7 +47,7 @@ export default defineBoot(({ app, router }) => {
     replaysOnErrorSampleRate: 1.0,
 
     // Do not attach IP addresses / cookies. User context is set explicitly in
-    // `src/ts/auth.ts` once Firebase auth resolves. (`sendDefaultPii` was
+    // `src/lib/auth.ts` once Firebase auth resolves. (`sendDefaultPii` was
     // replaced by `dataCollection` in @sentry/vue v11.)
     dataCollection: {
       userInfo: false,
@@ -56,7 +57,7 @@ export default defineBoot(({ app, router }) => {
 
     beforeSend(event, hint) {
       // A missing chunk means the tab is running against a deploy that no
-      // longer exists. `src/ts/chunkerrors.ts` reloads it, so by the time
+      // longer exists. `src/lib/errors/chunk-errors.ts` reloads it, so by the time
       // anyone reads the issue the condition is gone and there is nothing to
       // fix. Keep it as a breadcrumb-level signal instead: if the reload guard
       // ever fails to recover, the user-visible symptom shows up as a
@@ -76,7 +77,7 @@ export default defineBoot(({ app, router }) => {
       }
 
       // A long-poll the phone's network dropped, that nothing was awaiting.
-      // See `src/ts/networkerrors.ts`.
+      // See `src/lib/errors/network-errors.ts`.
       if (isUnhandledTransportFailure(event)) {
         return null;
       }

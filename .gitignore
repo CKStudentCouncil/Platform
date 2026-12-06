@@ -21,6 +21,14 @@ node_modules
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+# Firebase emulator logs
+*-debug.log
+
+# Test coverage
+/coverage
+
+# Yarn 1 does not use this directory; Yarn Berry state files end up here
+/.yarn
 
 # Editor directories and files
 .idea
@@ -31,3 +39,6 @@ yarn-error.log*
 
 # local .env files
 .env.local*
+
+# Personal Claude Code settings
+.claude/settings.local.json

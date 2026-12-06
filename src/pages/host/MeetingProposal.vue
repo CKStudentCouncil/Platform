@@ -1,24 +1,6 @@
 <template>
   <q-page>
-    <q-tabs align="left" v-if="bar">
-      <q-route-tab :to="`/meeting_host`" label="開會" />
-      <q-route-tab :to="`/meeting_host/passive`" label="開會投影" />
-      <q-route-tab v-if="selectedMeeting" :to="`/meeting_host/${(selectedMeeting! as any).id}`" label="開放簽到" />
-      <q-route-tab v-if="selectedMeeting" :to="`/meeting_host/${(selectedMeeting! as any).id}/agenda`" label="審理議案" />
-    </q-tabs>
-    <q-tabs align="left" v-if="bar">
-      <q-route-tab v-if="selectedMeeting" :to="`/meeting_host/${(selectedMeeting! as any).id}/agenda`" label="議程" />
-      <q-route-tab
-        v-if="selectedMeeting && selectedProposal"
-        :to="`/meeting_host/${(selectedMeeting! as any).id}/agenda/${selectedProposal.id}`"
-        label="議案"
-      />
-      <q-route-tab
-        v-if="selectedMeeting && selectedProposal && activeVotableId"
-        :to="`/meeting_host/${(selectedMeeting! as any).id}/agenda/${selectedProposal.id}/vote/${activeVotableId}`"
-        label="投票"
-      />
-    </q-tabs>
+    <HostTabs v-if="bar" agenda :meeting-id="selectedMeeting?.id" :proposal-id="selectedProposal?.id" :votable-id="activeVotableId" />
     <div v-if="selectedProposal" class="row q-pa-md q-gutter-xl">
       <div class="col-5">
         <q-card class="q-mb-md">
@@ -42,7 +24,7 @@
       <div class="col-5">
         <q-btn color="primary" icon="settings" label="管理投票案件" @click="managingVotables = true" />
         <q-card
-          v-for="votable of votables.sort((a, b) => a!.order - b!.order)"
+          v-for="votable of sortedVotables"
           :key="votable!.order"
           :class="activeVotableId == (votable as any).id ? 'bg-green-1 q-mt-sm' : 'q-mt-sm'"
         >
@@ -75,15 +57,17 @@
 </template>
 
 <script lang="ts" setup>
+import HostTabs from 'components/HostTabs.vue';
 import { arrayRemove, doc, updateDoc } from 'firebase/firestore';
-import type { Proposal} from 'src/ts/models.ts';
-import { getMeeting, getProposal, rawMeetingCollection, rawProposalCollection, votableCollection } from 'src/ts/models.ts';
+import { getProposal, rawProposalCollection, votableCollection } from 'src/lib/models/agenda';
+import { getMeeting, rawMeetingCollection } from 'src/lib/models/meeting';
+import { notifyError, notifySpeakRequests } from 'src/lib/notify';
+import type { AgendaProposal } from 'src/lib/models/agenda';
 import { useRoute, useRouter } from 'vue-router';
 import { QBtn, QItemSection } from 'quasar';
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import ProposalDisplay from 'components/ProposalDisplay.vue';
 import ManageVotablesPage from 'pages/mgmt/ManageVotablesPage.vue';
-import { notifyError, notifySpeakRequests } from 'src/ts/utils.ts';
 
 const route = useRoute();
 const props = defineProps({
@@ -111,7 +95,7 @@ const activeVotableId = ref(null as string | null);
 watch(
   selectedProposal,
   (selectedProposal, prevProp) => {
-    notifySpeakRequests(selectedProposal as Proposal, prevProp as Proposal);
+    notifySpeakRequests(selectedProposal as AgendaProposal, prevProp as AgendaProposal);
     if (selectedProposal && selectedProposal.activeVotable) {
       activeVotableId.value = selectedProposal.activeVotable;
     }
@@ -119,6 +103,8 @@ watch(
   { deep: true },
 );
 const votables = votableCollection(meetingId, proposalId);
+// A sorted copy: sorting `votables` itself in the template rewrote the listener's array on every render.
+const sortedVotables = computed(() => [...votables.value].sort((a, b) => a!.order - b!.order));
 const router = useRouter();
 const managingVotables = ref(false);
 
@@ -145,9 +131,13 @@ async function endProposal() {
 }
 
 async function removeSpeakRequest(speaker: string) {
-  await updateDoc(doc(rawProposalCollection(meetingId), proposalId), {
-    speakRequests: arrayRemove(speaker),
-  });
+  try {
+    await updateDoc(doc(rawProposalCollection(meetingId), proposalId), {
+      speakRequests: arrayRemove(speaker),
+    });
+  } catch (e) {
+    notifyError('移除發言請求失敗', e);
+  }
 }
 </script>
 

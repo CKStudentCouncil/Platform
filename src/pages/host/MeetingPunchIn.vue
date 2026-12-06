@@ -1,11 +1,6 @@
 <template>
   <q-page>
-    <q-tabs v-if="bar" align="left">
-      <q-route-tab :to="`/meeting_host`" label="開會" />
-      <q-route-tab :to="`/meeting_host/passive`" label="開會投影" />
-      <q-route-tab v-if="selectedMeeting" :to="`/meeting_host/${(selectedMeeting! as any).id}`" label="開放簽到" />
-      <q-route-tab v-if="selectedMeeting" :to="`/meeting_host/${(selectedMeeting! as any).id}/agenda`" label="審理議案" />
-    </q-tabs>
+    <HostTabs v-if="bar" :meeting-id="selectedMeeting?.id" />
     <div v-if="selectedMeeting" class="row q-ma-md">
       <div class="col-6">
         <SignInQRCode :meeting-id="meetingId" />
@@ -26,7 +21,7 @@
               <div style="display: table-row">
                 <h1 style="display: table-cell">{{ selectedMeeting!.participants.length }}</h1>
                 <span class="text-h6" style="display: table-cell; vertical-align: bottom"
-                >/ {{ Math.ceil((totalMembers - absences) / 5) }} / {{ totalMembers }} (- {{ absences }} 位請假)</span
+                >/ {{ meetingQuorum(totalMembers, absences) }} / {{ totalMembers }} (- {{ absences }} 位請假)</span
                 >
               </div>
               <div class="text-h6">人已簽到 / 開會門檻 / 班代總額</div>
@@ -55,13 +50,15 @@
 </template>
 
 <script lang="ts" setup>
+import HostTabs from 'components/HostTabs.vue';
 import { arrayRemove, doc, updateDoc } from 'firebase/firestore';
 import { useRoute } from 'vue-router';
-import { getMeeting, rawMeetingCollection } from 'src/ts/models.ts';
+import { getAllUsers } from 'src/lib/auth';
+import { getMeeting, rawMeetingCollection } from 'src/lib/models/meeting';
+import { notifyError } from 'src/lib/notify';
+import { meetingQuorum } from 'src/lib/voting';
 import SignInQRCode from 'components/QRPasscode.vue';
 import { computed, ref } from 'vue';
-import { getAllUsers } from 'src/ts/auth.ts';
-import { notifyError } from 'src/ts/utils.ts';
 
 const props = defineProps({
   bar: {
@@ -82,14 +79,18 @@ const reachedRequirements = computed(() => {
   if (selectedMeeting?.value?.customAttendanceBar) {
     return selectedMeeting.value.participants.length >= selectedMeeting.value.customAttendanceBar;
   } else {
-    return (selectedMeeting?.value?.participants.length ?? 0) >= Math.ceil((totalMembers.value - absences.value) / 5);
+    return (selectedMeeting?.value?.participants.length ?? 0) >= meetingQuorum(totalMembers.value, absences.value);
   }
 });
 
 async function removeParticipant(participant: string) {
-  await updateDoc(doc(rawMeetingCollection(), (route.params.id as string) ?? props.meetingId), {
-    participants: arrayRemove(participant),
-  });
+  try {
+    await updateDoc(doc(rawMeetingCollection(), (route.params.id as string) ?? props.meetingId), {
+      participants: arrayRemove(participant),
+    });
+  } catch (e) {
+    notifyError('移除出席者失敗', e);
+  }
 }
 
 async function getRequirement() {
