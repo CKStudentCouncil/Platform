@@ -45,9 +45,10 @@ jobs:
           cache-dependency-path: |
             yarn.lock
             firebase/functions/yarn.lock
-      # The tests are run by the root Vitest, which needs the root packages; the app's own install
-      # script (`quasar prepare`) has nothing to do here.
-      - run: yarn install --frozen-lockfile --ignore-scripts
+      # The tests are run by the root Vitest, which needs the root packages. Keep the install script
+      # (`quasar prepare`): it writes `.quasar/tsconfig.json`, which the root tsconfig extends and which
+      # Vitest falls back to for a test file that no tsconfig under `firebase/functions` covers.
+      - run: yarn install --frozen-lockfile
       - name: Install the functions' packages
         run: yarn install --frozen-lockfile
         working-directory: firebase/functions
