@@ -1,10 +1,5 @@
 <template>
-  <q-tabs align="left">
-    <q-route-tab :to="`/meeting_host`" label="開會" />
-    <q-route-tab :to="`/meeting_host/passive`" label="開會投影" />
-    <q-route-tab v-if="activeMeeting" :to="`/meeting_host/${activeMeeting!.id}`" label="開放簽到" />
-    <q-route-tab v-if="activeMeeting" :to="`/meeting_host/${activeMeeting!.id}/agenda`" label="審理議案" />
-  </q-tabs>
+  <HostTabs :meeting-id="activeMeeting?.id" />
   <q-page class="q-gutter-sm">
     <div v-if="activeMeeting">
       <MeetingVote
@@ -22,12 +17,14 @@
 </template>
 
 <script lang="ts" setup>
-import type { MeetingId } from 'src/ts/models.ts';
-import { activeMeetingCollection, rawProposalCollection } from 'src/ts/models.ts';
+import HostTabs from 'components/HostTabs.vue';
+import { guardListener } from 'src/lib/errors/firestore-errors';
+import { rawProposalCollection } from 'src/lib/models/agenda';
+import { activeMeetingCollection } from 'src/lib/models/meeting';
+import type { MeetingId } from 'src/lib/models/meeting';
 import { computed, ref, watch } from 'vue';
 import { doc } from 'firebase/firestore';
 import { useDocument } from 'vuefire';
-import { guardListener } from 'src/ts/firestore.ts';
 import MeetingPunchIn from 'pages/host/MeetingPunchIn.vue';
 import MeetingProposal from 'pages/host/MeetingProposal.vue';
 import MeetingVote from 'pages/host/MeetingVote.vue';

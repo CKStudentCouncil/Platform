@@ -1,0 +1,7 @@
+{
+  // Type-checks the unit tests too, which the build config leaves out so they are not compiled into `lib/`.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmit": true },
+  "include": ["src"],
+  "exclude": []
+}

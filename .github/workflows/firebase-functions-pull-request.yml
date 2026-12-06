@@ -13,15 +13,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Cache packages
-        uses: actions/cache@v3
-        with:
-          key: ${{ runner.os }}-functions-yarn-${{ hashFiles('**/yarn.lock') }}
-          path: firebase/functions/node_modules
       - uses: actions/setup-node@v4
         with:
           node-version: '24.x'
           cache: 'yarn'
+          cache-dependency-path: firebase/functions/yarn.lock
       - name: Install dependencies
         run: |
           cd firebase/functions

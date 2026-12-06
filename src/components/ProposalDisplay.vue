@@ -11,21 +11,7 @@
     <q-separator />
     <q-card-section>
       <div class="text-subtitle1">附件：</div>
-      <q-list>
-        <q-item v-for="attachment of proposal.attachments" :key="attachment">
-          <q-item-section style="overflow-wrap: anywhere">{{ attachment }}</q-item-section>
-          <q-item-section side>
-            <q-btn :dense="$q.screen.lt.sm" :href="blockJavascriptUrl(attachment)" flat icon="open_in_new" target="_blank">
-              <q-tooltip>在新視窗開啟</q-tooltip>
-            </q-btn>
-          </q-item-section>
-          <q-item-section side>
-            <q-btn :dense="$q.screen.lt.sm" flat icon="visibility" @click="activeUrl = attachment">
-              <q-tooltip>在網頁內預覽</q-tooltip>
-            </q-btn>
-          </q-item-section>
-        </q-item>
-      </q-list>
+      <AttachmentList :attachments="proposal.attachments" :dense="$q.screen.lt.sm" @preview="activeUrl = $event" />
     </q-card-section>
     <q-separator />
     <q-card-actions v-if="editable">
@@ -38,39 +24,14 @@
       <q-btn color="negative" flat icon="stop" label="結束議案" @click="$emit('end', proposal.id)" />
     </q-card-actions>
   </q-card>
-  <q-dialog :model-value="!!activeUrl" persistent>
-    <q-card :style="$q.screen.lt.sm ? 'min-width: 100vw' : 'min-width: 60vw'">
-      <q-card-section style="width: 100%">
-        <q-btn
-          class="q-mb-sm"
-          color="negative"
-          flat
-          icon="close"
-          style="float: right"
-          @click="
-            activeUrl = '';
-            lastActiveUrl = '';
-          "
-        />
-        <q-btn :href="blockJavascriptUrl(activeUrl)" flat icon="open_in_new" style="float: right" target="_blank" />
-      </q-card-section>
-      <q-card-section>
-        <iframe
-          :height="$q.screen.height - 200"
-          :src="blockJavascriptUrl(getGoogleFileEmbed(activeUrl))"
-          allow="autoplay"
-          class="no-print"
-          width="100%"
-        />
-      </q-card-section>
-    </q-card>
-  </q-dialog>
+  <FilePreviewDialog v-model="activeUrl" @close="lastActiveUrl = ''" />
 </template>
 
 <script lang="ts" setup>
 import { QBtn } from 'quasar';
 import { ref } from 'vue';
-import { blockJavascriptUrl, getGoogleFileEmbed } from 'src/ts/utils.ts';
+import AttachmentList from 'components/AttachmentList.vue';
+import FilePreviewDialog from 'components/FilePreviewDialog.vue';
 
 defineProps({
   proposal: {

@@ -14,21 +14,7 @@
         </q-card-section>
         <q-card-section v-if="proposal.attachments && proposal.attachments.length > 0">
           <div class="text-subtitle2 q-mb-sm">附件:</div>
-          <q-list>
-            <q-item v-for="attachment in proposal.attachments" :key="attachment">
-              <q-item-section style="overflow-wrap: anywhere">{{ attachment }}</q-item-section>
-              <q-item-section side>
-                <q-btn flat dense :href="blockJavascriptUrl(attachment)" icon="open_in_new" target="_blank">
-                  <q-tooltip>在新視窗開啟</q-tooltip>
-                </q-btn>
-              </q-item-section>
-              <q-item-section side>
-                <q-btn flat dense icon="visibility" @click="activeUrl = attachment">
-                  <q-tooltip>在網頁內預覽</q-tooltip>
-                </q-btn>
-              </q-item-section>
-            </q-item>
-          </q-list>
+          <AttachmentList :attachments="proposal.attachments" dense @preview="activeUrl = $event" />
         </q-card-section>
         <q-card-section>
           <div class="text-subtitle2 q-mb-sm">現有連署人：</div>
@@ -50,41 +36,25 @@
       <div v-else class="text-center q-mt-xl text-negative">找不到提案或您沒有權限查看此提案。</div>
     </div>
   </q-page>
-  <q-dialog :model-value="!!activeUrl" persistent>
-    <q-card :style="$q.screen.lt.sm ? 'min-width: 100vw' : 'min-width: 60vw'">
-      <q-card-section style="width: 100%">
-        <q-btn class="q-mb-sm" color="negative" flat icon="close" style="float: right" @click="activeUrl = ''" />
-        <q-btn :href="blockJavascriptUrl(activeUrl)" flat icon="open_in_new" style="float: right" target="_blank" />
-      </q-card-section>
-      <q-card-section>
-        <iframe
-          :height="$q.screen.height - 200"
-          :src="blockJavascriptUrl(getGoogleFileEmbed(activeUrl))"
-          allow="autoplay"
-          class="no-print"
-          width="100%"
-        />
-      </q-card-section>
-    </q-card>
-  </q-dialog>
+  <FilePreviewDialog v-model="activeUrl" />
 </template>
 
 <script lang="ts" setup>
+import AttachmentList from 'components/AttachmentList.vue';
+import FilePreviewDialog from 'components/FilePreviewDialog.vue';
 import { ref, onMounted } from 'vue';
 import { useRoute } from 'vue-router';
-import { doc, getDoc, collection } from 'firebase/firestore';
-import { useFirestore } from 'vuefire';
+import { doc, getDoc } from 'firebase/firestore';
 import { useFunction } from 'boot/vuefire';
 import { proposalContentForSigning } from 'app/shared/proposal-signing';
-import type { ProposalId } from 'src/ts/proposalmodels.ts';
-import { proposalConverter, readProposalEndorsements, translateProposalType } from 'src/ts/proposalmodels.ts';
-import { notifyError, notifySuccess, blockJavascriptUrl, getGoogleFileEmbed } from 'src/ts/utils.ts';
-import { loggedInUser, loggedInUserClaims } from 'src/ts/auth.ts';
-import type { PersonRecord } from 'src/ts/proposalmodels.ts';
+import { PROPOSAL_TYPES } from 'app/shared/proposal-types';
+import { loggedInUser, loggedInUserClaims } from 'src/lib/auth';
+import { rawUserProposalCollection, readProposalEndorsements, translateProposalType } from 'src/lib/models/user-proposal';
+import { notifyError, notifySuccess } from 'src/lib/notify';
+import type { PersonRecord, UserProposalId } from 'src/lib/models/user-proposal';
 
 const route = useRoute();
-const db = useFirestore();
-const proposal = ref<(ProposalId & { ownerId: string }) | null>(null);
+const proposal = ref<(UserProposalId & { ownerId: string }) | null>(null);
 const loading = ref(true);
 const cosignProposal = useFunction('cosignProposal');
 const activeUrl = ref('');
@@ -93,10 +63,9 @@ async function loadProposal() {
   const userId = route.params.userId as string;
   const proposalId = route.params.proposalId as string;
 
-  const types = ['law', 'general', 'presentation'];
-  for (const t of types) {
+  for (const t of PROPOSAL_TYPES) {
     try {
-      const collectionRef = collection(db, `proposal/${t}/${userId}/`).withConverter(proposalConverter);
+      const collectionRef = rawUserProposalCollection(t, userId);
       const docRef = doc(collectionRef, proposalId);
       const snapshot = await getDoc(docRef);
       const data = snapshot.data();
@@ -136,10 +105,6 @@ async function addCosigner() {
   } catch (e) {
     notifyError('連署失敗', e);
   }
-}
-
-function downloadAttachment(url: string) {
-  window.open(url, '_blank');
 }
 
 onMounted(() => {

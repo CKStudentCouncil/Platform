@@ -62,14 +62,16 @@
 
 <script lang="ts" setup>
 import { computed, reactive, ref } from 'vue';
-import type { User } from 'src/ts/models.ts';
-import { getAllUsers, invalidateUsersCache, translateRole } from '../../ts/auth.ts';
-import { useFunction } from 'boot/vuefire.ts';
+import { ASSIGNABLE_ROLES } from 'app/shared/models';
+import { schoolEmailFromSchoolNumber } from 'app/shared/utils';
+import { getAllUsers, invalidateUsersCache, loggedInUser, loggedInUserClaims, translateRole } from 'src/lib/auth';
+import { notifyError, notifySuccess } from 'src/lib/notify';
+import type { Account } from 'src/lib/models/account';
+import { useFunction } from 'boot/vuefire';
 import type { QTableColumn } from 'quasar';
 import { Dialog, Loading } from 'quasar';
 import { useCurrentUser } from 'vuefire';
-import { notifyError, notifySuccess, schoolEmailFromSchoolNumber } from 'src/ts/utils.ts';
-import { ROOT_USER_ID } from 'app/shared/constants.ts';
+import { ROOT_USER_ID } from 'app/shared/constants';
 
 const columns = [
   { name: 'name', label: '姓名', field: 'name', sortable: true, align: 'left' },
@@ -86,18 +88,13 @@ const columns = [
   },
   { name: 'email', label: 'Email', field: 'email', sortable: true, align: 'left' },
 ] as QTableColumn[];
-const roleOptions = [
-  { label: '其他部門', value: 25 },
-  { label: '班代', value: 50 },
-  { label: '秘書', value: 100 },
-  { label: '副議長', value: 150 },
-  { label: '議長', value: 200 },
-  { label: '管理員', value: 999 },
-];
+// The functions refuse a role above the caller's own, so only the roles that can be handed out are offered.
+const callerRank = computed(() => (loggedInUser.value?.uid === ROOT_USER_ID ? Number.POSITIVE_INFINITY : loggedInUserClaims.role));
+const roleOptions = computed(() => ASSIGNABLE_ROLES.filter((role) => role.valueOf() <= callerRank.value).map((role) => ({ label: translateRole(role), value: role })));
 const loading = ref(true);
 const action = ref('');
-const targetUser = reactive({} as User);
-const accounts = reactive([] as User[]);
+const targetUser = reactive({} as Account);
+const accounts = reactive([] as Account[]);
 const filter = ref('');
 const dialog = computed(() => {
   return action.value === 'edit' || action.value === 'add';
@@ -177,7 +174,10 @@ function bulkAddUser() {
     try {
       await useFunction('bulkAddUser')(users);
     } catch (e) {
-      notifyError('新增失敗');
+      notifyError('新增失敗', e);
+      // Some of the accounts may have been created before it failed, so show what is there now.
+      await load();
+      return;
     }
     await load();
     notifySuccess('帳號已批次新增');
@@ -229,6 +229,7 @@ function removeAccountsLocally(uids: string[]) {
 
 async function submit() {
   Loading.show();
+  const editing = action.value === 'edit';
   let succeeded = false;
   let needsReload = false;
   try {
@@ -263,12 +264,12 @@ async function submit() {
     invalidateUsersCache();
     succeeded = true;
   } catch (e) {
-    notifyError('新增失敗', e);
+    notifyError(editing ? '編輯失敗' : '新增失敗', e);
   }
   Loading.hide();
   action.value = '';
   if (needsReload) await load();
-  if (succeeded) notifySuccess('成功新增帳號');
+  if (succeeded) notifySuccess(editing ? '成功更新帳號' : '成功新增帳號');
 }
 
 function del(row: any) {

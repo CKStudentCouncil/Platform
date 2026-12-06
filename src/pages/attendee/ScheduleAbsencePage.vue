@@ -20,17 +20,18 @@
 </template>
 
 <script lang="ts" setup>
-import { rawMeetingCollection, Role } from 'src/ts/models.ts';
-import type { MeetingId, ScheduledAbsence } from 'src/ts/models.ts';
+import { Role } from 'app/shared/models';
+import { loggedInUser, loggedInUserClaims } from 'src/lib/auth';
+import { guardListener, reportListenerError } from 'src/lib/errors/firestore-errors';
+import { rawMeetingCollection } from 'src/lib/models/meeting';
+import { notifyError, notifySuccess } from 'src/lib/notify';
+import type { MeetingId, ScheduledAbsence } from 'src/lib/models/meeting';
 import { useRoute } from 'vue-router';
 import LoginDialog from 'components/LoginDialog.vue';
 import { computed, ref, shallowRef, watch } from 'vue';
-import { loggedInUser, loggedInUserClaims } from 'src/ts/auth.ts';
 import { useDocument, useFirestore } from 'vuefire';
 import { doc, getDoc } from 'firebase/firestore';
 import { useFunction } from 'boot/vuefire';
-import { guardListener, reportListenerError } from 'src/ts/firestore.ts';
-import { notifyError, notifySuccess } from 'src/ts/utils.ts';
 
 const route = useRoute();
 const meetingId = (route.params.id as string | undefined) ?? '';

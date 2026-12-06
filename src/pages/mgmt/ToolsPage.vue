@@ -16,9 +16,9 @@
 
 <script lang="ts" setup>
 import { ref } from 'vue';
-import { getAllUsers } from 'src/ts/auth.ts';
+import { getAllUsers } from 'src/lib/auth';
+import { notifyError, notifySuccess } from 'src/lib/notify';
 import { Loading } from 'quasar';
-import { notifyError, notifySuccess } from 'src/ts/utils.ts';
 
 const input = ref('');
 const tab = ref('classTransformation');

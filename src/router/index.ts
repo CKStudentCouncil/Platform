@@ -6,7 +6,7 @@ import {
   createWebHistory,
 } from 'vue-router';
 import routes from './routes';
-import { clearChunkReloadFlag, installPreloadErrorHandler, isChunkLoadError, reloadForNewVersion } from 'src/ts/chunkerrors.ts';
+import { clearChunkReloadFlag, installPreloadErrorHandler, isChunkLoadError, reloadForNewVersion } from 'src/lib/errors/chunk-errors';
 
 /*
  * If not building with SSR mode, you can
@@ -39,7 +39,7 @@ export default defineRouter(function (/* { store, ssrContext } */) {
   // Every route component is a dynamic `import()`, so a deploy that lands while
   // a tab is open breaks the *next* navigation rather than the current page.
   // Reloading at the destination both recovers the tab and completes the
-  // navigation the user asked for. See `src/ts/chunkerrors.ts`.
+  // navigation the user asked for. See `src/lib/errors/chunk-errors.ts`.
   Router.onError((error, to) => {
     if (isChunkLoadError(error)) {
       reloadForNewVersion(to.fullPath);

@@ -89,7 +89,6 @@
             <div class="q-mb-md">
               <div class="row q-gutter-sm q-mb-md">
                 <q-btn color="primary" icon="edit" label="編輯提案" @click="step = 1" />
-                <q-btn color="info" icon="refresh" label="重新載入" @click="refreshCurrentProposal" />
               </div>
               <p>請確認以下提案資訊，確認無誤後按「上傳」將提案提交至系統：</p>
             </div>
@@ -106,21 +105,7 @@
               </q-card-section>
               <q-card-section v-if="currentProposal.attachments && currentProposal.attachments.length > 0">
                 <div class="text-subtitle2 q-mb-sm">附件：</div>
-                <q-list>
-                  <q-item v-for="attachment in currentProposal.attachments" :key="attachment">
-                    <q-item-section style="overflow-wrap: anywhere">{{ attachment }}</q-item-section>
-                    <q-item-section side>
-                      <q-btn flat dense :href="blockJavascriptUrl(attachment)" icon="open_in_new" target="_blank">
-                        <q-tooltip>在新視窗開啟</q-tooltip>
-                      </q-btn>
-                    </q-item-section>
-                    <q-item-section side>
-                      <q-btn flat dense icon="visibility" @click="activeUrl = attachment">
-                        <q-tooltip>在網頁內預覽</q-tooltip>
-                      </q-btn>
-                    </q-item-section>
-                  </q-item>
-                </q-list>
+                <AttachmentList :attachments="currentProposal.attachments" dense @preview="activeUrl = $event" />
               </q-card-section>
               <q-card-section>
                 <div class="text-subtitle2 q-mb-sm">連署人：</div>
@@ -131,30 +116,13 @@
               </q-card-section>
             </q-card>
 
-            <q-dialog :model-value="!!activeUrl" persistent>
-              <q-card :style="$q.screen.lt.sm ? 'min-width: 100vw' : 'min-width: 60vw'">
-                <q-card-section style="width: 100%">
-                  <q-btn class="q-mb-sm" color="negative" flat icon="close" style="float: right" @click="activeUrl = ''" />
-                  <q-btn :href="blockJavascriptUrl(activeUrl)" flat icon="open_in_new" style="float: right" target="_blank" />
-                </q-card-section>
-                <q-card-section>
-                  <iframe
-                    :height="$q.screen.height - 200"
-                    :src="blockJavascriptUrl(getGoogleFileEmbed(activeUrl))"
-                    allow="autoplay"
-                    class="no-print"
-                    width="100%"
-                  />
-                </q-card-section>
-              </q-card>
-            </q-dialog>
+            <FilePreviewDialog v-model="activeUrl" />
           </q-step>
         </q-stepper>
 
         <q-card-actions align="right">
           <q-btn v-if="step > 1" flat label="上一步" @click="prevStep" />
           <q-btn v-if="step < 3" flat label="下一步" color="primary" @click="nextStep" />
-          <!-- <q-btn v-if="step === 3" flat label="上傳" color="positive" @click="submitProposal" /> -->
           <q-btn v-if="step === 3" flat label="創建提案" color="positive" @click="laterUpload" />
           <q-btn flat label="取消" color="negative" @click="cancelDialog" />
         </q-card-actions>
@@ -164,28 +132,29 @@
 </template>
 
 <script lang="ts" setup>
+import AttachmentList from 'components/AttachmentList.vue';
+import FilePreviewDialog from 'components/FilePreviewDialog.vue';
 import { onMounted, onUnmounted, ref, watch, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import type { QTableColumn } from 'quasar';
 import { Loading, Notify } from 'quasar';
 import type { Unsubscribe } from 'firebase/firestore';
 import { doc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
-import { loggedInUser, loggedInUserClaims, translateRole } from 'src/ts/auth.ts';
-import type { ProposalId, PersonRecord } from 'src/ts/proposalmodels.ts';
+import { getCurrentReign } from 'app/shared/utils';
+import { isProposalType, PROPOSAL_TYPES } from 'app/shared/proposal-types';
+import { loggedInUser, loggedInUserClaims } from 'src/lib/auth';
 import {
   generateProposalId,
   deleteProposalWithEndorsements,
+  rawUserProposalCollection,
   readProposalEndorsements,
-  rawUserProposalCollectionGeneral as collectgeneral,
-  rawUserProposalCollectionLaw as collectlaw,
-  rawUserProposalCollectionPresentation as collectpresentation,
   translateProposalType,
-} from 'src/ts/proposalmodels.ts';
-import { getCurrentReign, notifyError, notifySuccess, blockJavascriptUrl, getGoogleFileEmbed } from 'src/ts/utils.ts';
-import { reportListenerError } from 'src/ts/firestore.ts';
+} from 'src/lib/models/user-proposal';
+import type { PersonRecord, UserProposalId } from 'src/lib/models/user-proposal';
+import { notifyError, notifySuccess } from 'src/lib/notify';
+import { reportListenerError } from 'src/lib/errors/firestore-errors';
 import ListEditor from 'components/ListEditor.vue';
 import AttachmentUploader from 'components/AttachmentUploader.vue';
-import { Role } from 'app/shared/models';
 
 const filter = ref('');
 const loading = ref(false);
@@ -300,16 +269,20 @@ watch(loggedInUser, (user) => {
 
 onUnmounted(stopListeners);
 
+/**
+ * Where a proposal of `type` is kept. The personnel and election kinds that role 25 can pick are not
+ * collections of their own: they are stored with the presentations.
+ */
+function collectionFor(type: string, uid: string) {
+  return rawUserProposalCollection(isProposalType(type) ? type : 'presentation', uid);
+}
+
 function loadProposals(uid: string) {
   stopListeners();
   proposals.value = [];
-  const collections = [
-    { ref: collectlaw(uid), type: 'law' },
-    { ref: collectgeneral(uid), type: 'general' },
-    { ref: collectpresentation(uid), type: 'presentation' },
-  ];
 
-  collections.forEach(({ ref, type }) => {
+  PROPOSAL_TYPES.forEach((type) => {
+    const ref = rawUserProposalCollection(type, uid);
     let generation = 0;
     const stop = onSnapshot(
       ref,
@@ -368,10 +341,7 @@ async function createProposal() {
       createrschoolnumber: loggedInUserClaims.schoolNumber,
     };
 
-    let collectionRef;
-    if (newProposal.value.type === 'law') collectionRef = collectlaw(loggedInUser.value.uid);
-    else if (newProposal.value.type === 'general') collectionRef = collectgeneral(loggedInUser.value.uid);
-    else collectionRef = collectpresentation(loggedInUser.value.uid);
+    const collectionRef = collectionFor(newProposal.value.type, loggedInUser.value.uid);
 
     await setDoc(doc(collectionRef, proposalId), proposalData);
 
@@ -417,33 +387,6 @@ async function copyCosignLink() {
   }
 }
 
-function refreshCurrentProposal() {
-  // The currentProposal is already being updated in real-time via the collection listeners
-  // This function can be used to manually refresh if needed
-  if (currentProposal.value) {
-    notifySuccess('提案資訊已更新');
-  }
-}
-
-function submitProposal() {
-  if (!loggedInUser.value || !createdProposalId.value) return;
-
-  try {
-    loading.value = true;
-    Loading.show({ message: '正在上傳至系統...' });
-
-    // Proposal is now available for management - no need to mark as done
-    notifySuccess('提案已上傳至系統');
-    showAddDialog.value = false;
-    resetDialog();
-  } catch (e) {
-    notifyError('上傳失敗', e);
-  } finally {
-    Loading.hide();
-    loading.value = false;
-  }
-}
-
 function laterUpload() {
   notifySuccess('提案已儲存，您可以稍後在「我的提案」中上傳至系統');
   showAddDialog.value = false;
@@ -473,14 +416,11 @@ function cancelDialog() {
   resetDialog();
 }
 
-async function deleteProposal(proposal: ProposalId) {
+async function deleteProposal(proposal: UserProposalId) {
   if (!loggedInUser.value) return;
   try {
     loading.value = true;
-    let collectionRef;
-    if (proposal.type === 'law') collectionRef = collectlaw(loggedInUser.value.uid);
-    else if (proposal.type === 'general') collectionRef = collectgeneral(loggedInUser.value.uid);
-    else collectionRef = collectpresentation(loggedInUser.value.uid);
+    const collectionRef = collectionFor(proposal.type, loggedInUser.value.uid);
 
     await deleteProposalWithEndorsements(doc(collectionRef, proposal.id));
     notifySuccess('刪除提案成功');
@@ -504,10 +444,7 @@ async function uploadProposalToSystem(proposal: any) {
     loading.value = true;
     Loading.show({ message: '正在上傳至系統...' });
 
-    let collectionRef;
-    if (proposal.type === 'law') collectionRef = collectlaw(loggedInUser.value.uid);
-    else if (proposal.type === 'general') collectionRef = collectgeneral(loggedInUser.value.uid);
-    else collectionRef = collectpresentation(loggedInUser.value.uid);
+    const collectionRef = collectionFor(proposal.type, loggedInUser.value.uid);
 
     // Mark as submitted by adding a submittedAt timestamp
     await updateDoc(doc(collectionRef, proposal.id), {

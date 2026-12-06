@@ -43,12 +43,6 @@ jobs:
           # cares about its own.
           cache-dependency-path: firebase/functions/yarn.lock
 
-      - name: Cache packages
-        uses: actions/cache@v3
-        with:
-          key: ${{ runner.os }}-functions-yarn-${{ hashFiles('firebase/functions/yarn.lock') }}
-          path: firebase/functions/node_modules
-
       - name: Install functions dependencies
         # firebase.json's predeploy hooks shell out to `npm --prefix functions
         # run lint` and `... run build`, both of which need node_modules already
@@ -59,7 +53,7 @@ jobs:
 
       - name: Restore runtime service-account credential
         # The google-drive-uploader key is read at runtime by
-        # firebase/functions/src/index.ts (keyFile: 'src/credential.json',
+        # firebase/functions/src/attachments.ts (keyFile: 'src/credential.json',
         # resolved against the deployed package root). It is gitignored and never
         # committed — it lives only as the FUNCTIONS_CREDENTIAL_JSON secret and is
         # materialised here so it ships with the deployed source. Written via env

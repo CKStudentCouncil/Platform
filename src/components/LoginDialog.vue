@@ -102,10 +102,11 @@
 </template>
 
 <script lang="ts" setup>
-import { login, loginWithCredentials } from 'src/ts/auth.ts';
+import { schoolEmailFromSchoolNumber } from 'app/shared/utils';
+import { login, loginWithCredentials } from 'src/lib/auth';
+import { notifyError } from 'src/lib/notify';
 import { computed, ref } from 'vue';
-import { useFunction } from 'boot/vuefire.ts';
-import { notifyError, schoolEmailFromSchoolNumber } from 'src/ts/utils.ts';
+import { useFunction } from 'boot/vuefire';
 import { Loading } from 'quasar';
 
 const emit = defineEmits(['update:modelValue']);
