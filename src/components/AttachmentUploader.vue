@@ -13,11 +13,11 @@
 
 <script lang="ts" setup>
 import { onBeforeUnmount, ref } from 'vue';
-import { useFunction } from 'boot/vuefire.ts';
+import { useFunction } from 'boot/vuefire';
 import { Loading } from 'quasar';
-import { notifyError, notifySuccess } from 'src/ts/utils.ts';
-import { UPLOAD_ATTACHMENT_TIMEOUT_MS } from 'src/ts/functionerrors.ts';
-import { MAX_ATTACHMENT_BYTES } from '../../shared/constants';
+import { UPLOAD_ATTACHMENT_TIMEOUT_MS } from 'src/lib/errors/function-errors';
+import { notifyError, notifySuccess } from 'src/lib/notify';
+import { MAX_ATTACHMENT_BYTES } from 'app/shared/constants';
 
 const files = ref<File[]>([]);
 const emits = defineEmits<{

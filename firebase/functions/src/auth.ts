@@ -1,29 +1,37 @@
-import { https, logger } from 'firebase-functions';
-import * as admin from 'firebase-admin';
+import { getAuth } from 'firebase-admin/auth';
+import { logger } from 'firebase-functions';
+import { CallableRequest, HttpsError } from 'firebase-functions/v2/https';
 import { ROOT_USER_ID } from '../../../shared/constants';
 import { Role, User } from '../../../shared/models';
 
-const auth = admin.auth();
+/** Standing of the root account: it may assign any role. */
+const ROOT_RANK = Number.POSITIVE_INFINITY;
 
-export async function checkRole(request: https.CallableRequest, role: Role) {
+/**
+ * Requires the caller to hold `role` or better, and says how high they stand.
+ *
+ * The role is read from the account rather than from the request's token, so a demotion applies at once
+ * instead of when the caller's token next refreshes.
+ *
+ * @returns the caller's role, to cap what they may hand out. The root account is unbounded.
+ */
+export async function checkRole(request: CallableRequest, role: Role): Promise<number> {
   if (!request.auth) {
-    throw new https.HttpsError('unauthenticated', 'You must be authenticated');
+    throw new HttpsError('unauthenticated', 'You must be authenticated');
   }
   if (request.auth.uid == ROOT_USER_ID) {
-    // Root account
-    return;
+    return ROOT_RANK;
   }
-  const user = await auth.getUser(request.auth.uid);
+  const user = await getAuth().getUser(request.auth.uid);
   const userRole = user.customClaims?.role;
-  if (userRole == null || userRole < role.valueOf()) {
-    throw new https.HttpsError(
-      'permission-denied',
-      `You do not have the required role (You:${userRole}/Req:${role.valueOf()}) to perform this action`,
-    );
+  if (typeof userRole !== 'number' || userRole < role.valueOf()) {
+    throw new HttpsError('permission-denied', `You do not have the required role (You:${userRole}/Req:${role.valueOf()}) to perform this action`);
   }
+  return userRole;
 }
 
 export async function addUserWithRole(user: User, overwriteExistingClaims = true) {
+  const auth = getAuth();
   let result = null;
   try {
     result = await auth.getUserByEmail(user.email);
@@ -54,15 +62,12 @@ export async function addUserWithRole(user: User, overwriteExistingClaims = true
   return result;
 }
 
-export async function editUserClaims(uid: string, user: User) {
-  let validClaims = (await auth.getUser(uid)).customClaims;
-  if (validClaims == null) {
-    validClaims = {};
-  }
-  for (const key in user) {
-    if (user[key as keyof User] != null && key != 'uid' && key != 'email' && key != 'name') {
-      validClaims[key as keyof typeof validClaims] = user[key as keyof User];
-    }
-  }
-  await auth.setCustomUserClaims(uid, validClaims);
+/** The claims an administrator may change on an existing account. */
+export type EditableClaims = Partial<Pick<User, 'role' | 'schoolNumber' | 'clazz' | 'seatNumber'>>;
+
+/** Merges `changes` into the account's existing claims; anything not named is kept as it is. */
+export async function editUserClaims(uid: string, changes: EditableClaims) {
+  const auth = getAuth();
+  const claims = { ...(await auth.getUser(uid)).customClaims, ...changes };
+  await auth.setCustomUserClaims(uid, claims);
 }

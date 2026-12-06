@@ -9,13 +9,14 @@ export default defineConfigWithVueTs(
   {
     /**
      * Ignore the following files.
+     * `firebase/` has its own ESLint setup (firebase/functions/eslint.config.mjs).
      * Please note that pluginQuasar.configs.recommended() already ignores
      * the "node_modules" folder for you (and all other Quasar project
      * relevant folders and files).
      *
      * ESLint requires "ignores" key to be the only one in this object
      */
-    ignores: ['firebase', 'dist'],
+    ignores: ['firebase', 'dist', 'coverage'],
   },
 
   pluginQuasar.configs.recommended(),
@@ -51,17 +52,11 @@ export default defineConfigWithVueTs(
 
       globals: {
         ...globals.browser,
-        ...globals.node, // SSR, Electron, config files
+        ...globals.node, // config files
         process: 'readonly', // process.env.*
-        ga: 'readonly', // Google Analytics
-        cordova: 'readonly',
-        Capacitor: 'readonly',
-        chrome: 'readonly', // BEX related
-        browser: 'readonly', // BEX related
       },
     },
 
-    // add your custom rules here
     rules: {
       'prefer-promise-reject-errors': 'off',
 
@@ -73,24 +68,15 @@ export default defineConfigWithVueTs(
       // in plain CommonJS modules, you can't use `import foo = require('foo')` to pass this rule, so it has to be disabled
       '@typescript-eslint/no-var-requires': 'off',
 
-      // The core 'no-unused-vars' rules (in the eslint:recommended ruleset)
-      // does not work with type definitions
+      // The core 'no-unused-vars' rule does not work with type definitions; the TypeScript one replaces it.
+      // It is what keeps dead imports and leftover helpers from piling up, so it is an error.
       'no-unused-vars': 'off',
+      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrors: 'none' }],
 
       // allow debugger during development only
       'no-debugger': process.env.NODE_ENV === 'production' ? 'error' : 'off',
       '@typescript-eslint/no-explicit-any': 'off',
-      '@typescript-eslint/no-unused-vars': 'off',
-      '@typescript-eslint/no-misused-promises': 'off'
-    },
-  },
-
-  {
-    files: ['src-pwa/custom-service-worker.ts'],
-    languageOptions: {
-      globals: {
-        ...globals.serviceworker,
-      },
+      '@typescript-eslint/no-misused-promises': 'off',
     },
   },
 

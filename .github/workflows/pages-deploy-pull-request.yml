@@ -18,11 +18,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Cache packages
-        uses: actions/cache@v3
-        with:
-          key: ${{ runner.os }}-yarn-${{ hashFiles('**/yarn.lock') }}
-          path: node_modules
       - uses: actions/setup-node@v4
         with:
           node-version: '24.x'

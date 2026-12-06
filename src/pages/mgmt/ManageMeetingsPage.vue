@@ -139,24 +139,25 @@
 
 <script lang="ts" setup>
 import { computed, reactive, ref } from 'vue';
-import type { Meeting, MeetingId, Votable } from 'src/ts/models.ts';
-import {
-  invalidateMeetingReportCaches,
-  meetingCollectionOfReign,
-  meetingConverter,
-  rawProposalCollection,
-  rawVotableCollection,
-  Role,
-} from 'src/ts/models.ts';
+import { Role } from 'app/shared/models';
+import { getCurrentReign } from 'app/shared/utils';
+import { getAllUsers } from 'src/lib/auth';
+import { classifyClasses } from 'src/lib/attendance';
+import { rawProposalCollection, rawVotableCollection } from 'src/lib/models/agenda';
+import { invalidateMeetingReportCaches, meetingCollectionOfReign, meetingConverter } from 'src/lib/models/meeting';
+import { notifyError, notifySuccess } from 'src/lib/notify';
+import { cleanseName, escapeHtml, generateRandomText } from 'src/lib/text';
+import type { Votable } from 'src/lib/models/agenda';
+import type { Meeting, MeetingId } from 'src/lib/models/meeting';
+import type { DocumentData } from 'firebase/firestore';
 import { deleteDoc, doc, getDocs, orderBy, query, runTransaction } from 'firebase/firestore';
 import { generateMeetingPasscode, MEETING_ACCESS_VERSION } from 'app/shared/meeting-access';
 import type { QTableColumn } from 'quasar';
 import { date, Dialog, Loading } from 'quasar';
 import { useFirestore } from 'vuefire';
-import { cleanseName, generateRandomText, getCurrentReign, notifyError, notifySuccess } from 'src/ts/utils.ts';
 import { useRoute, useRouter } from 'vue-router';
-import { getAllUsers } from 'src/ts/auth.ts';
-import { exportVotingData } from 'pages/mgmt/common.ts';
+import { meetingSubject, MEETING_LOCATION, openInLawSite } from 'src/lib/law-export';
+import { exportVotingData } from 'src/lib/voting-export';
 
 const columns = [
   { name: 'name', label: '會議名稱', field: 'name', sortable: true, align: 'left' },
@@ -224,7 +225,7 @@ async function submit() {
   try {
     const editing = action.value === 'edit';
     const start = date.extractDate(targetMeeting.startDate + ' ' + targetMeeting.startTime, 'YYYY-MM-DD HH:mm');
-    const meetingId = editing ? targetMeeting.id : date.formatDate(start, 'YYYYMMDD') + '_' + generateRandomText(6, null);
+    const meetingId = editing ? targetMeeting.id : date.formatDate(start, 'YYYYMMDD') + '_' + generateRandomText(6);
     const meetingRef = doc(db, 'meetings', meetingId).withConverter(meetingConverter);
     const checkInRef = doc(db, 'meetingCheckIns', meetingId);
     const details = {
@@ -316,41 +317,12 @@ async function copyLink(row: any) {
 
 async function getAttendanceData(meeting: Meeting) {
   const accounts = await getAllUsers();
-  const data = {
-    attended: [] as string[],
-    absent: [] as string[],
-    scheduledAbsence: [] as string[],
-    accounts,
-  };
-  for (const account of accounts) {
-    const clazz = account.clazz ?? '';
-    if (data.attended.includes(clazz) || data.absent.includes(clazz) || data.scheduledAbsence.includes(clazz)) {
-      continue;
-    }
-    if (meeting.participants.includes(clazz)) {
-      data.attended.push(clazz);
-    } else if (meeting.absentClasses.includes(clazz)) {
-      data.scheduledAbsence.push(clazz);
-    } else {
-      data.absent.push(clazz);
-    }
-  }
-  return data;
+  return { ...classifyClasses(accounts, meeting), accounts };
 }
 
 // The class names below come from users' `clazz` custom claims, which are not
 // guaranteed to be plain class numbers, and the dialog renders its message as
-// HTML. Escape each value so it is shown as text and never parsed as markup.
-// `String()` matches the conversion `Array.prototype.join` applied before.
-function escapeHtml(value: unknown): string {
-  return String(value)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
+// HTML, so each value is escaped to be shown as text and never parsed as markup.
 async function exportAttendance(meeting: Meeting) {
   Loading.show();
   try {
@@ -372,7 +344,26 @@ async function exportAttendance(meeting: Meeting) {
   }
 }
 
-async function exportMeetingRecord(meeting: Meeting) {
+/** One proposal as the notice and the record both list it: number and title, proposer, statement. */
+function proposalEntryHtml(count: number, proposal: DocumentData): string {
+  const contentHtml = (proposal.content ?? '未填寫').replace(/\n/g, '<br>');
+  const proposerHtml = (proposal.proposer ?? '未填寫').replace(/\n/g, '<br>');
+  return (
+    `<div style="font-size: medium">${count}. ${proposal.title}</font></div>` +
+    `<div style="font-size: small">提案人：${proposerHtml}</font></div>` +
+    `<div style="font-size: small">提案說明：<br />${contentHtml}</font></div>`
+  );
+}
+
+async function getVotables(meetingId: string, proposalId: string): Promise<Votable[]> {
+  const snapshot = await getDocs(query(rawVotableCollection(meetingId, proposalId), orderBy('order')));
+  return snapshot.docs.flatMap((entry) => {
+    const votable = entry.data();
+    return votable ? [votable] : [];
+  });
+}
+
+async function exportMeetingRecord(meeting: MeetingId) {
   Loading.show({ message: '正在取得出席資料' });
   try {
     const data = await getAttendanceData(meeting);
@@ -381,23 +372,17 @@ async function exportMeetingRecord(meeting: Meeting) {
     let count = 0;
     const attachments = [];
     Loading.show({ message: '正在取得提案資料' });
-    for (const proposal of (await getDocs(query(rawProposalCollection((meeting as any).id), orderBy('order')))).docs) {
+    for (const proposal of (await getDocs(query(rawProposalCollection(meeting.id), orderBy('order')))).docs) {
       count++;
-      const data = proposal.data();
-      const title = data.title;
-      const contentHtml = (data.content ?? '未填寫').replace(/\n/g, '<br>');
-      const proposerHtml = (data.proposer ?? '未填寫').replace(/\n/g, '<br>');
-      proposals += `<div style="font-size: medium">${count}. ${title}</font></div>`;
-      proposals += `<div style="font-size: small">提案人：${proposerHtml}</font></div>`;
-      proposals += `<div style="font-size: small">提案說明：<br />${contentHtml}</font></div>`;
+      const proposalData = proposal.data();
+      const title = proposalData.title;
+      proposals += proposalEntryHtml(count, proposalData);
       Loading.show({ message: '正在取得投票資料 - ' + title });
       votables += `<div style="font-size: medium">${count}. ${title}</font></div>`;
-      votables += exportVotingData(
-        (await getDocs(query(rawVotableCollection((meeting as any).id, proposal.id), orderBy('order')))).docs.map((d) => d.data()) as any,
-      );
-      if (data.attachments.length > 0) {
+      votables += exportVotingData(await getVotables(meeting.id, proposal.id));
+      if (proposalData.attachments.length > 0) {
         attachments.push({
-          urls: data.attachments,
+          urls: proposalData.attachments,
           description: `「${title}」關係文書附件`,
         });
       }
@@ -413,40 +398,23 @@ ${proposals}
 <div style="font-size: medium">(二) 議案決議</font></div>
 ${votables}
 `;
-    const result = {} as any;
-    result.content = content;
-    const realName = meeting.name.match(/\d*-\d (.*)/);
-    if (realName && realName.length > 1) {
-      result.subject = realName[1];
-    } else {
-      result.subject = meeting.name;
-    }
-    result.fromSpecific = 'Speaker';
     const chairs = data.accounts.filter((u) => u.role === Role.Chair);
-    result.fromName = cleanseName(chairs[0]?.name) ?? '找不到議長';
-    result.secretarySpecific = 'StudentCouncilSecretary';
     const secretaries = data.accounts.filter((u) => u.role === Role.Secretary);
-    result.secretaryName = cleanseName(secretaries[0]?.name) ?? '找不到秘書';
-    result.location = '夢紅樓五樓 公民審議論壇教室';
-    result.type = 'Record';
-    result.attachments = attachments;
-    result.meetingTime = meeting.start.valueOf();
-    try {
-      await navigator.clipboard.writeText(JSON.stringify(result));
-      window.open('https://law.cksc.tw/manage/document/from_template');
-    } catch (e) {
-      Dialog.create({
-        title: '起草會議記錄',
-        message: '請將以下內容「全選」並複製到剪貼簿中，再按下OK，於新打開的頁面中允許貼上：',
-        persistent: true,
-        ok: true,
-        prompt: {
-          model: JSON.stringify(result),
-        },
-      }).onOk(() => {
-        window.open('https://law.cksc.tw/manage/document/from_template');
-      });
-    }
+    await openInLawSite(
+      {
+        content,
+        subject: meetingSubject(meeting.name),
+        fromSpecific: 'Speaker',
+        fromName: cleanseName(chairs[0]?.name) ?? '找不到議長',
+        secretarySpecific: 'StudentCouncilSecretary',
+        secretaryName: cleanseName(secretaries[0]?.name) ?? '找不到秘書',
+        location: MEETING_LOCATION,
+        type: 'Record',
+        attachments,
+        meetingTime: meeting.start.valueOf(),
+      },
+      '起草會議記錄',
+    );
   } catch (e) {
     notifyError('匯出失敗', e);
   } finally {
@@ -454,46 +422,38 @@ ${votables}
   }
 }
 
-async function exportMeetingNotice(meeting: Meeting) {
+async function exportMeetingNotice(meeting: MeetingId) {
   try {
     const accounts = await getAllUsers();
     let proposals = '';
     let count = 0;
     const attachments = [];
     Loading.show({ message: '正在取得提案資料' });
-    for (const proposal of (await getDocs(query(rawProposalCollection((meeting as any).id), orderBy('order')))).docs) {
+    for (const proposal of (await getDocs(query(rawProposalCollection(meeting.id), orderBy('order')))).docs) {
       count++;
-      const data = proposal.data();
-      const title = data.title;
-      const contentHtml = (data.content ?? '未填寫').replace(/\n/g, '<br>');
-      const proposerHtml = (data.proposer ?? '未填寫').replace(/\n/g, '<br>');
-      proposals += `<div style="font-size: medium">${count}. ${title}</font></div>`;
-      proposals += `<div style="font-size: small">提案人：${proposerHtml}</font></div>`;
-      proposals += `<div style="font-size: small">提案說明：<br />${contentHtml}</font></div>`;
+      const proposalData = proposal.data();
+      const title = proposalData.title;
+      proposals += proposalEntryHtml(count, proposalData);
       Loading.show({ message: '正在取得投票資料 - ' + title });
-      const votables = (await getDocs(query(rawVotableCollection((meeting as any).id, proposal.id), orderBy('order')))).docs.map((d) =>
-        d.data(),
-      ) as Votable[];
+      const votables = await getVotables(meeting.id, proposal.id);
       if (votables.length > 0) {
         proposals += '<div style="font-size: medium">投票案：</font></div>';
-        let count = 0;
+        let votableCount = 0;
         for (const votable of votables) {
-          count++;
-          proposals += `<div style="font-size: medium">(${count}) ${votable.question} (${votable.type.translation})</font></div>`;
+          votableCount++;
+          proposals += `<div style="font-size: medium">(${votableCount}) ${votable.question} (${votable.type.translation})</font></div>`;
         }
         proposals += '<div><br></div>';
       }
-      if (data.attachments.length > 0) {
+      if (proposalData.attachments.length > 0) {
         attachments.push({
-          urls: data.attachments,
+          urls: proposalData.attachments,
           description: `「${title}」關係文書附件`,
         });
       }
     }
-    const result = {} as any;
     const chairs = accounts.filter((u) => u.role === Role.Chair);
-    const host = cleanseName(chairs[0]?.name) ?? '找不到議長';
-    result.content = `
+    const content = `
 <div style="font-size: large">議程：</div>
 ${proposals}
 <div><br></div>
@@ -501,36 +461,21 @@ ${proposals}
 <div style="font-size: medium">一、請尚未加入本期間班級代表LINE社群的班代盡快加入，以便聯繫及接收最新開會資訊。</div>
 <div style="font-size: medium">二、班代大會為本校重要學生自治機關，請各位班級代表務必出席，不勝感激。不克出席者請請假或由同班同學代理。</div>
 <div style="font-size: medium">三、任何會議資料及會議相關事宜的更動皆會發布在本會社群。</div>`;
-    const realName = meeting.name.match(/\d*-\d (.*)/);
-    if (realName && realName.length > 1) {
-      result.subject = realName[1];
-    } else {
-      result.subject = meeting.name;
-    }
-    result.fromSpecific = 'Speaker';
-    result.fromName = host;
-    result.toSpecific = ['StudentCouncilRepresentative'];
-    result.ccSpecific = ['Chairman', 'ViceChairman', 'JudicialCommitteeMember'];
-    result.location = '夢紅樓五樓 公民審議論壇教室';
-    result.type = 'MeetingNotice';
-    result.attachments = attachments;
-    result.meetingTime = meeting.start.valueOf();
-    try {
-      await navigator.clipboard.writeText(JSON.stringify(result));
-      window.open('https://law.cksc.tw/manage/document/from_template');
-    } catch (e) {
-      Dialog.create({
-        title: '起草會議記錄',
-        message: '請將以下內容「全選」並複製到剪貼簿中，再按下OK，於新打開的頁面中允許貼上：',
-        persistent: true,
-        ok: true,
-        prompt: {
-          model: JSON.stringify(result),
-        },
-      }).onOk(() => {
-        window.open('https://law.cksc.tw/manage/document/from_template');
-      });
-    }
+    await openInLawSite(
+      {
+        content,
+        subject: meetingSubject(meeting.name),
+        fromSpecific: 'Speaker',
+        fromName: cleanseName(chairs[0]?.name) ?? '找不到議長',
+        toSpecific: ['StudentCouncilRepresentative'],
+        ccSpecific: ['Chairman', 'ViceChairman', 'JudicialCommitteeMember'],
+        location: MEETING_LOCATION,
+        type: 'MeetingNotice',
+        attachments,
+        meetingTime: meeting.start.valueOf(),
+      },
+      '起草開會通知單',
+    );
   } catch (e) {
     notifyError('匯出失敗', e);
   } finally {

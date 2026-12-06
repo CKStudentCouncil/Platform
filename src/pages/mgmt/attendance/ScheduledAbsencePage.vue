@@ -1,11 +1,5 @@
 <template>
-  <q-tabs>
-    <q-route-tab label="檢視班代出席時數" to="/attendance" />
-    <q-route-tab label="列出連續未出席者" to="/attendance/serial_absence" />
-    <q-route-tab label="生成職務訴訟文書" to="/attendance/export_indictment" />
-    <q-route-tab label="列出請假情況" to="/attendance/scheduled_absence" />
-    <q-route-tab label="匯出期末時數與記功嘉獎表" to="/attendance/export" />
-  </q-tabs>
+  <AttendanceTabs />
   <div class="q-ma-md">
     <q-select v-model="filter" :options="meetingsOptions" label="選擇會議" />
     <q-table
@@ -30,15 +24,18 @@
 </template>
 
 <script lang="ts" setup>
-import type { MeetingId, ScheduledAbsence, User } from 'src/ts/models.ts';
-import { getMeetingsOfCurrentReign, getScheduledAbsences } from 'src/ts/models.ts';
+import AttendanceTabs from 'components/AttendanceTabs.vue';
+import { getCurrentReign } from 'app/shared/utils';
+import { getAllUsers } from 'src/lib/auth';
+import { isRulesDenial } from 'src/lib/errors/firestore-errors';
+import { getMeetingsOfCurrentReign, getScheduledAbsences } from 'src/lib/models/meeting';
+import { notifyError } from 'src/lib/notify';
+import type { Account } from 'src/lib/models/account';
+import type { MeetingId, ScheduledAbsence } from 'src/lib/models/meeting';
 import { computed, ref } from 'vue';
 import type { QTableColumn } from 'quasar';
-import { getAllUsers } from 'src/ts/auth.ts';
-import { getCurrentReign, notifyError } from 'src/ts/utils.ts';
-import { isRulesDenial } from 'src/ts/firestore';
 
-const accounts = ref(null as User[] | null);
+const accounts = ref(null as Account[] | null);
 const meetings = ref([] as MeetingId[]);
 const meetingsOptions = computed(() => meetings.value.map((meeting) => meeting.name));
 const privateAbsences = ref<Record<string, Map<string, ScheduledAbsence>>>({});

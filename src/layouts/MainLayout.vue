@@ -81,10 +81,11 @@
 
 <script lang="ts" setup>
 import { computed, ref } from 'vue';
-import { init, loggedInUser, loggedInUserClaims, logout } from 'src/ts/auth';
-import { rawMeetingCollection, Role } from 'src/ts/models.ts';
+import { Role } from 'app/shared/models';
+import { init, loggedInUser, loggedInUserClaims, logout } from 'src/lib/auth';
+import { guardListener } from 'src/lib/errors/firestore-errors';
+import { rawMeetingCollection } from 'src/lib/models/meeting';
 import { useCollection } from 'vuefire';
-import { guardListener } from 'src/ts/firestore.ts';
 import LoginDialog from 'components/LoginDialog.vue';
 import { query, where } from 'firebase/firestore';
 import QRPasscode from 'components/QRPasscode.vue';

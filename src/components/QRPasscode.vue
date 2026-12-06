@@ -14,9 +14,9 @@ import { computed, ref, watchEffect } from 'vue';
 import * as Sentry from '@sentry/vue';
 import { doc } from 'firebase/firestore';
 import { useDocument, useFirestore } from 'vuefire';
-import { loggedInUser, loggedInUserClaims } from 'src/ts/auth';
-import { Role } from 'src/ts/models';
-import { guardListener } from 'src/ts/firestore';
+import { Role } from 'app/shared/models';
+import { loggedInUser, loggedInUserClaims } from 'src/lib/auth';
+import { guardListener } from 'src/lib/errors/firestore-errors';
 
 /**
  * This used to render through `@chenfengyuan/vue-qrcode`, which is written

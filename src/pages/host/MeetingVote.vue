@@ -1,23 +1,5 @@
 <template>
-  <q-tabs align="left" v-if="bar">
-    <q-route-tab :to="`/meeting_host`" label="開會" />
-    <q-route-tab :to="`/meeting_host/passive`" label="開會投影" />
-    <q-route-tab v-if="selectedMeeting" :to="`/meeting_host/${(selectedMeeting! as any).id}`" label="開放簽到" />
-    <q-route-tab v-if="selectedMeeting" :to="`/meeting_host/${(selectedMeeting! as any).id}/agenda`" label="審理議案" />
-  </q-tabs>
-  <q-tabs align="left" v-if="bar">
-    <q-route-tab v-if="selectedMeeting" :to="`/meeting_host/${(selectedMeeting! as any).id}/agenda`" label="議程" />
-    <q-route-tab
-      v-if="selectedMeeting && selectedProposal"
-      :to="`/meeting_host/${(selectedMeeting! as any).id}/agenda/${selectedProposal.id}`"
-      label="議案"
-    />
-    <q-route-tab
-      v-if="selectedMeeting && selectedProposal && selectedVotable"
-      :to="`/meeting_host/${(selectedMeeting! as any).id}/agenda/${selectedProposal.id}/vote/${(selectedVotable as any).id}`"
-      label="投票"
-    />
-  </q-tabs>
+  <HostTabs v-if="bar" agenda :meeting-id="selectedMeeting?.id" :proposal-id="selectedProposal?.id" :votable-id="selectedVotable ? votableId : null" />
   <q-page v-if="selectedVotable" padding>
     <div class="text-h3 q-pb-md">投票：{{ selectedVotable.question }}</div>
     <q-btn class="q-mb-md" color="negative" flat icon="stop" label="結束投票" @click="endVote()" />
@@ -55,12 +37,15 @@
 </template>
 
 <script lang="ts" setup>
+import HostTabs from 'components/HostTabs.vue';
 import { useRoute, useRouter } from 'vue-router';
 import { arrayRemove, deleteField, doc, FieldPath, updateDoc, writeBatch } from 'firebase/firestore';
 import { useFirestore } from 'vuefire';
-import { getMeeting, getProposal, getVotable, rawProposalCollection, rawVotableCollection, VotableType } from 'src/ts/models.ts';
+import { getProposal, getVotable, rawProposalCollection, rawVotableCollection } from 'src/lib/models/agenda';
+import { getMeeting } from 'src/lib/models/meeting';
+import { notifyError } from 'src/lib/notify';
+import { voteThreshold, voteThresholdLabel } from 'src/lib/voting';
 import { computed } from 'vue';
-import { notifyError } from 'src/ts/utils.ts';
 
 const db = useFirestore();
 const route = useRoute();
@@ -89,37 +74,10 @@ const votableId = props.votableId || (route.params.votableId as string);
 const selectedMeeting = getMeeting(meetingId);
 const selectedProposal = getProposal(meetingId, proposalId);
 const selectedVotable = getVotable(meetingId, proposalId, votableId);
-const threshold = computed(() => {
-  if (selectedVotable.value) {
-    switch (selectedVotable.value.type.firebase) {
-      case VotableType.Absolute.firebase:
-        return Math.ceil(selectedMeeting.value!.participants.length / 2);
-      case VotableType.AbsoluteTwoThirds.firebase:
-        return Math.ceil((selectedMeeting.value!.participants.length / 3) * 2);
-      case VotableType.Relative.firebase: {
-        let n = 0;
-        for (const i of Object.values(selectedVotable.value.results)) {
-          n += i.length;
-        }
-        return Math.ceil(n / 2);
-      }
-    }
-  }
-  return 0;
-});
-const thresholdLabel = computed(() => {
-  if (selectedVotable.value) {
-    switch (selectedVotable.value.type.firebase) {
-      case VotableType.Absolute.firebase:
-        return '出席半數';
-      case VotableType.AbsoluteTwoThirds.firebase:
-        return '出席三分之二';
-      case VotableType.Relative.firebase:
-        return '相對多數';
-    }
-  }
-  return '';
-});
+const threshold = computed(() =>
+  selectedVotable.value ? voteThreshold(selectedVotable.value.type, selectedMeeting.value?.participants.length ?? 0, selectedVotable.value.results) : 0,
+);
+const thresholdLabel = computed(() => (selectedVotable.value ? voteThresholdLabel(selectedVotable.value.type) : ''));
 
 async function removeVoter(choice: string, voter: string) {
   // `FieldPath` segments, not a dotted string: a choice is free text, and one containing a `.` or `/`
@@ -131,15 +89,19 @@ async function removeVoter(choice: string, voter: string) {
   // Attendees read the votable once instead of listening to it (every vote used to be delivered to
   // every attendee). The proposal document is still live for them, so stamp the removal there in the
   // same batch: the affected class sees it and reloads its vote, and nobody else has to do anything.
-  const batch = writeBatch(db);
-  batch.update(
-    doc(rawVotableCollection(meetingId, proposalId), votableId),
-    new FieldPath('results', choice),
-    arrayRemove(voter),
-    ...(votedElsewhere ? [] : [new FieldPath('voters', voter), deleteField()]),
-  );
-  batch.update(doc(rawProposalCollection(meetingId), proposalId), { voteRemoved: { clazz: voter, at: Date.now() } });
-  await batch.commit();
+  try {
+    const batch = writeBatch(db);
+    batch.update(
+      doc(rawVotableCollection(meetingId, proposalId), votableId),
+      new FieldPath('results', choice),
+      arrayRemove(voter),
+      ...(votedElsewhere ? [] : [new FieldPath('voters', voter), deleteField()]),
+    );
+    batch.update(doc(rawProposalCollection(meetingId), proposalId), { voteRemoved: { clazz: voter, at: Date.now() } });
+    await batch.commit();
+  } catch (e) {
+    notifyError('移除投票失敗', e);
+  }
 }
 
 async function endVote() {
