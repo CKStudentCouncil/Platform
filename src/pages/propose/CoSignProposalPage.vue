@@ -25,7 +25,17 @@
         </q-card-section>
         <q-card-section>
           <q-separator class="q-mb-md" />
-          <div class="text-h6 q-mb-md">加入連署 <q-btn color="primary" label="加入連署" @click="addCosigner" class="q-ml-md align-right" /></div>
+          <div class="text-h6 q-mb-md">
+            加入連署
+            <q-btn
+              color="primary"
+              :label="alreadyCosigned ? '已連署' : '加入連署'"
+              :loading="cosigning"
+              :disable="alreadyCosigned"
+              @click="addCosigner"
+              class="q-ml-md align-right"
+            />
+          </div>
           <div class="text-body2">連署將使用您的帳號姓名及班級。</div>
         </q-card-section>
       </q-card>
@@ -42,7 +52,7 @@
 <script lang="ts" setup>
 import AttachmentList from 'components/AttachmentList.vue';
 import FilePreviewDialog from 'components/FilePreviewDialog.vue';
-import { ref, onMounted } from 'vue';
+import { computed, ref, onMounted } from 'vue';
 import { useRoute } from 'vue-router';
 import { doc, getDoc } from 'firebase/firestore';
 import { useFunction } from 'boot/vuefire';
@@ -58,6 +68,16 @@ const proposal = ref<(UserProposalId & { ownerId: string }) | null>(null);
 const loading = ref(true);
 const cosignProposal = useFunction('cosignProposal');
 const activeUrl = ref('');
+// The callable can take several seconds on a cold start, and until it answers the button gave no sign that anything was
+// happening. People pressed it again, and every press after the first went out as its own request and came back
+// `already-exists` (PLATFORM-W, PLATFORM-X). While one request is in flight the button shows a spinner and further
+// presses are ignored.
+const cosigning = ref(false);
+const alreadyCosigned = computed(() => hasCosigned(proposal.value?.cosigners));
+
+function hasCosigned(cosigners: PersonRecord[] | undefined): boolean {
+  return !!loggedInUserClaims.clazz && !!cosigners?.some((c) => c.classNum === loggedInUserClaims.clazz);
+}
 
 async function loadProposal() {
   const userId = route.params.userId as string;
@@ -86,13 +106,14 @@ async function addCosigner() {
     notifyError('請先登入');
     return;
   }
-  if (!proposal.value) return;
+  if (!proposal.value || cosigning.value) return;
   const currentProposal = proposal.value;
-  if (currentProposal.cosigners?.some((c) => c.classNum === loggedInUserClaims.clazz)) {
+  if (hasCosigned(currentProposal.cosigners)) {
     notifyError('您已經連署過此提案');
     return;
   }
 
+  cosigning.value = true;
   try {
     const { data } = await cosignProposal({
       type: currentProposal.type,
@@ -103,7 +124,17 @@ async function addCosigner() {
     currentProposal.cosigners = (data as { cosigners: PersonRecord[] }).cosigners;
     notifySuccess('連署成功');
   } catch (e) {
-    notifyError('連署失敗', e);
+    if ((e as { code?: unknown } | null)?.code === 'functions/already-exists') {
+      // The function found this class among the signers already: an earlier press, another tab, or a classmate who
+      // signed first. That is the answer working as designed, not a failure to report. Reload the list so the page
+      // shows the signature it is talking about.
+      notifyError('您已經連署過此提案', e, { report: false });
+      void loadProposal();
+    } else {
+      notifyError('連署失敗', e);
+    }
+  } finally {
+    cosigning.value = false;
   }
 }
 

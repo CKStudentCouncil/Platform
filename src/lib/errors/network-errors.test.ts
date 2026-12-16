@@ -26,6 +26,7 @@ describe('isUnhandledTransportFailure', () => {
     'Aborted',
     'AbortError: AbortError',
     'UnknownError: Database deleted by request of the user',
+    'Installations: Could not process request. Application offline. (installations/app-offline).',
   ])('drops an unhandled rejection that says only "%s"', (message) => {
     expect(isUnhandledTransportFailure(event({ value: message, mechanism: UNHANDLED }))).toBe(true);
   });
@@ -44,6 +45,7 @@ describe('isUnhandledTransportFailure', () => {
     'Something went wrong: Failed to fetch',
     'AbortError: a real abort with a reason',
     'TypeError: x is not a function',
+    'Installations: Could not process request. Server returned 500. (installations/request-failed).',
     '',
   ])('keeps an unhandled rejection that says "%s"', (message) => {
     expect(isUnhandledTransportFailure(event({ value: message, mechanism: UNHANDLED }))).toBe(false);
