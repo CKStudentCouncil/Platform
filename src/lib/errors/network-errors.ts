@@ -34,6 +34,13 @@
  * `AbortError: AbortError` (the wrapper's own stand-in for a transaction that
  * aborted without an error). Neither carries a frame in our code, and the page
  * works on regardless.
+ *
+ * Analytics adds one more. `initializeAnalytics()` (in `boot/vuefire.ts`) asks
+ * Firebase Installations for an id as the page boots, nothing awaits the
+ * answer, and when the browser reports itself offline Installations refuses
+ * before sending anything: `Installations: Could not process request.
+ * Application offline. (installations/app-offline).` The page loses only that
+ * visit's analytics (PLATFORM-V, a visitor with no user and no clicks).
  */
 
 import type { ErrorEvent } from '@sentry/vue';
@@ -65,6 +72,8 @@ const TRANSPORT_FAILURE_PATTERNS: readonly RegExp[] = [
   // both halves so a real `AbortError` carrying a message is still reported.
   /^AbortError: AbortError$/,
   /^UnknownError: Database deleted by request of the user$/,
+  // Firebase Installations, for Analytics, when the browser says it is offline.
+  /^Installations: Could not process request\. Application offline\. \(installations\/app-offline\)\.$/,
 ];
 
 /** Marks the events the browser handed us because nothing else claimed them. */
