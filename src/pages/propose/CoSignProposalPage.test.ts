@@ -6,13 +6,13 @@ const mocks = vi.hoisted(() => ({
   notifyError: vi.fn(),
   notifySuccess: vi.fn(),
   readProposalEndorsements: vi.fn(),
-  claims: { clazz: '326' } as { clazz?: string },
+  claims: { clazz: '326' },
 }));
 
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { userId: 'owner', proposalId: 'p1' } }) }));
 vi.mock('firebase/firestore', () => ({
   doc: () => ({}),
-  getDoc: async () => ({ id: 'p1', data: () => ({ title: '提案', proposer: '提案人', content: '內容' }) }),
+  getDoc: () => Promise.resolve({ id: 'p1', data: () => ({ title: '提案', proposer: '提案人', content: '內容' }) }),
 }));
 vi.mock('boot/vuefire', () => ({ useFunction: () => mocks.cosignProposal }));
 vi.mock('app/shared/proposal-signing', () => ({ proposalContentForSigning: () => 'signed content' }));
