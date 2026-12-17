@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const sentry = vi.hoisted(() => ({ addBreadcrumb: vi.fn(), captureException: vi.fn() }));
 vi.mock('@sentry/vue', () => sentry);
 
-import { guardListener, isMissingDocument, isRulesDenial, reportListenerError } from './firestore-errors';
+import { guardListener, isMissingDocument, isOffline, isRulesDenial, reportListenerError } from './firestore-errors';
 
 const firestoreError = (code: string) => Object.assign(new Error(`Firestore: ${code}`), { code });
 
@@ -35,11 +35,28 @@ describe('isMissingDocument', () => {
   });
 });
 
+describe('isOffline', () => {
+  it('is true only for unavailable', () => {
+    expect(isOffline(firestoreError('unavailable'))).toBe(true);
+    expect(isOffline(firestoreError('internal'))).toBe(false);
+    expect(isOffline(new Error('Failed to get document because the client is offline.'))).toBe(false);
+    expect(isOffline(undefined)).toBe(false);
+  });
+});
+
 describe('reportListenerError', () => {
   it('records a rules denial as a breadcrumb and nothing more', () => {
     reportListenerError(firestoreError('permission-denied'), 'getMeeting');
     expect(sentry.addBreadcrumb).toHaveBeenCalledWith(
       expect.objectContaining({ category: 'firestore', message: 'Listener "getMeeting" denied (permission-denied)' }),
+    );
+    expect(sentry.captureException).not.toHaveBeenCalled();
+  });
+
+  it('records an offline read as a breadcrumb and nothing more', () => {
+    reportListenerError(firestoreError('unavailable'), 'ScheduleAbsencePage meeting');
+    expect(sentry.addBreadcrumb).toHaveBeenCalledWith(
+      expect.objectContaining({ category: 'firestore', message: 'Listener "ScheduleAbsencePage meeting" offline (unavailable)' }),
     );
     expect(sentry.captureException).not.toHaveBeenCalled();
   });

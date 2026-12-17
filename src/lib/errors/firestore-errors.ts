@@ -35,6 +35,20 @@ export function isMissingDocument(error: unknown): error is FirestoreError {
 }
 
 /**
+ * Whether `error` is Firestore saying it could not reach the backend.
+ *
+ * A realtime listener never fails this way: it waits and reconnects on its
+ * own. A one-shot read does, the moment the browser has no connection:
+ * `getDoc()` rejects at once with `unavailable` and "Failed to get document
+ * because the client is offline." The page tells the reader and they reload
+ * once they are back online, so there is nothing in it for anyone to fix
+ * (PLATFORM-Y: every request on the page had failed, Analytics' included).
+ */
+export function isOffline(error: unknown): error is FirestoreError {
+  return isFirestoreError(error) && error.code === 'unavailable';
+}
+
+/**
  * Deal with a failure coming out of a realtime listener.
  *
  * Every listener needs one of these. Firestore surfaces a denied `onSnapshot`
@@ -54,6 +68,15 @@ export function reportListenerError(error: unknown, context: string): void {
       category: 'firestore',
       level: 'info',
       message: `Listener "${context}" denied (${error.code})`,
+    });
+    return;
+  }
+  if (isOffline(error)) {
+    console.warn(`[firestore] listener "${context}" could not reach Firestore (${error.code}).`);
+    Sentry.addBreadcrumb({
+      category: 'firestore',
+      level: 'warning',
+      message: `Listener "${context}" offline (${error.code})`,
     });
     return;
   }
