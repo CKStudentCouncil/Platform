@@ -1507,10 +1507,10 @@ find-up@^5.0.0:
     locate-path "^6.0.0"
     path-exists "^4.0.0"
 
-firebase-admin@^14.6.0:
-  version "14.6.0"
-  resolved "https://registry.yarnpkg.com/firebase-admin/-/firebase-admin-14.6.0.tgz#ea06aad00967d9144ffb95bc920a8ecaa2219d8f"
-  integrity sha512-ebV0K7ElEqfFzFylxLKOmWSW+a6uf/pw2nFApMn0rBt3UepC2sQ+HK+WDkkHk78kW8p2gdTa8DtEWSNgHMGebQ==
+firebase-admin@^14.7.0:
+  version "14.7.0"
+  resolved "https://registry.yarnpkg.com/firebase-admin/-/firebase-admin-14.7.0.tgz#4808e2ccfeb7dad38ed1c89223b9938d60f63d56"
+  integrity sha512-DRBwkLPCNl+mTzRH+GDnifFbFCC55qK/zI3du+ysjRjxahGPFTokHUcsCk47yxwBct4H85WdF9DaNQMqYn75LQ==
   dependencies:
     "@fastify/busboy" "^3.0.0"
     "@firebase/database-compat" "^2.1.4"
