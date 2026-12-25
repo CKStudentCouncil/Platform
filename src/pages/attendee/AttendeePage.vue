@@ -91,12 +91,9 @@
   </q-page>
 
   <q-dialog v-model="viewingOtherProposals" persistent :maximized="$q.screen.lt.sm">
-    <q-card class="dialog-wide proposals-dialog">
-      <q-card-section class="dialog-head items-center proposals-dialog__head">
-        <h2 class="dialog-title">{{ meeting?.name }} 議案</h2>
-        <q-btn flat round icon="close" aria-label="關閉" @click="viewingOtherProposals = false" />
-      </q-card-section>
-      <q-card-section class="stack">
+    <q-card class="dialog-wide dialog-sheet">
+      <DialogHeader :title="`${meeting?.name ?? ''} 議案`" closable @close="viewingOtherProposals = false" />
+      <q-card-section class="dialog-body stack">
         <ProposalDisplay v-for="p of proposals" :key="p.id" ref="propRefs" :proposal="p" :active="p.id === meeting?.activeProposal" />
         <EmptyState v-if="!proposals.length" icon="description" title="這場會議還沒有議案" />
       </q-card-section>
@@ -119,6 +116,7 @@ import { useFunction } from 'boot/vuefire';
 import { Loading } from 'quasar';
 import ProposalDisplay from 'components/ProposalDisplay.vue';
 import EmptyState from 'components/EmptyState.vue';
+import DialogHeader from 'components/DialogHeader.vue';
 import { useDocument } from 'vuefire';
 
 const id = useRoute().params.id as string;
@@ -489,15 +487,6 @@ async function viewOtherProposals() {
 
 .choice--voted .choice__mark {
   color: var(--on-gold);
-}
-
-.proposals-dialog__head {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--material);
-  backdrop-filter: blur(24px) saturate(1.6);
-  border-bottom: 1px solid var(--separator);
 }
 
 @media (prefers-reduced-motion: reduce) {

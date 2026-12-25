@@ -68,12 +68,10 @@
     </div>
 
     <q-dialog v-model="showJsonDialog" persistent :maximized="$q.screen.lt.sm">
-      <q-card class="dialog-wide">
-        <q-card-section>
-          <h2 class="dialog-title">{{ dialogTitle }}</h2>
-        </q-card-section>
+      <q-card class="dialog-wide dialog-sheet">
+        <DialogHeader :title="dialogTitle" />
 
-        <q-card-section class="q-pt-none" v-if="showJsonContent">
+        <q-card-section class="dialog-body" v-if="showJsonContent">
           <p class="muted">已產生文件內容。按「起草」會自動複製內容，並開啟填寫頁面。</p>
           <q-input v-model="generatedJson" type="textarea" readonly outlined :rows="10" class="json-textarea" aria-label="文件內容" @click="selectAllText" />
           <q-btn class="q-mt-sm" icon="content_copy" label="手動複製" @click="copyJson" flat />
@@ -92,6 +90,7 @@
 import AttendanceTabs from 'components/AttendanceTabs.vue';
 import PageHeader from 'components/PageHeader.vue';
 import EmptyState from 'components/EmptyState.vue';
+import DialogHeader from 'components/DialogHeader.vue';
 import { Role } from 'app/shared/models';
 import { getCurrentReign } from 'app/shared/utils';
 import { getAllUsers } from 'src/lib/auth';

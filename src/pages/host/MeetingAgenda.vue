@@ -33,13 +33,8 @@
     <EmptyState v-if="!sortedProposals.length" class="surface" icon="format_list_numbered" title="議程上還沒有議案" hint="從「管理議案」加入本次要審理的議案。" />
   </q-page>
   <q-dialog v-model="managingProposals" :maximized="$q.screen.lt.sm">
-    <q-card class="dialog-wide">
-      <q-card-section class="row justify-end q-pb-none">
-        <q-btn v-close-popup flat round icon="close" aria-label="關閉" />
-      </q-card-section>
-      <q-card-section class="q-pt-none">
-        <ManageAgendaPage :meeting-id="route.params.id as string" embed />
-      </q-card-section>
+    <q-card class="dialog-wide dialog-sheet">
+      <ManageAgendaPage :meeting-id="route.params.id as string" embed @close="managingProposals = false" />
     </q-card>
   </q-dialog>
 </template>

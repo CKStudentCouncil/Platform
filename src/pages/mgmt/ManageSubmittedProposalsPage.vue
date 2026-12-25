@@ -113,12 +113,9 @@
     </q-table>
 
     <q-dialog v-model="showAddToMeetingDialog" persistent>
-      <q-card>
-        <q-card-section>
-          <h2 class="dialog-title">加入會議</h2>
-          <p class="muted q-mb-none">提案：{{ proposalToAdd?.title }}</p>
-        </q-card-section>
-        <q-card-section class="q-pt-none">
+      <q-card class="dialog-sheet">
+        <DialogHeader title="加入會議" :subtitle="`提案：${proposalToAdd?.title ?? ''}`" />
+        <q-card-section class="dialog-body">
           <q-select
             v-model="selectedMeeting"
             outlined
@@ -137,44 +134,41 @@
     </q-dialog>
 
     <q-dialog v-model="showDetailsDialog" :maximized="$q.screen.lt.sm">
-      <q-card v-if="proposalToView" class="dialog-wide">
-        <q-card-section class="dialog-head">
+      <q-card v-if="proposalToView" class="dialog-wide dialog-sheet">
+        <DialogHeader :title="proposalToView.title" closable @close="showDetailsDialog = false" />
+        <q-card-section class="dialog-body stack">
+          <dl class="doc-meta q-mt-none">
+            <div>
+              <dt>類型</dt>
+              <dd>{{ translateProposalType(proposalToView.type) }}</dd>
+            </div>
+            <div>
+              <dt>提案人</dt>
+              <dd>{{ formatPersonRecord(proposalToView.proposer) }}</dd>
+            </div>
+            <div v-if="proposalToView.basis">
+              <dt>法源依據</dt>
+              <dd>{{ proposalToView.basis }}</dd>
+            </div>
+          </dl>
           <div>
-            <h2 class="doc-title">{{ proposalToView.title }}</h2>
-            <dl class="doc-meta">
-              <div>
-                <dt>類型</dt>
-                <dd>{{ translateProposalType(proposalToView.type) }}</dd>
-              </div>
-              <div>
-                <dt>提案人</dt>
-                <dd>{{ formatPersonRecord(proposalToView.proposer) }}</dd>
-              </div>
-              <div v-if="proposalToView.basis">
-                <dt>法源依據</dt>
-                <dd>{{ proposalToView.basis }}</dd>
-              </div>
-            </dl>
+            <p class="doc-label">提案說明</p>
+            <div class="doc-body">{{ proposalToView.content }}</div>
           </div>
-          <q-btn v-close-popup flat round icon="close" aria-label="關閉" />
-        </q-card-section>
-        <q-card-section class="q-pt-none">
-          <p class="doc-label">提案說明</p>
-          <div class="doc-body">{{ proposalToView.content }}</div>
-        </q-card-section>
-        <q-card-section v-if="proposalToView.attachments && proposalToView.attachments.length > 0" class="q-pt-none">
-          <p class="doc-label">附件</p>
-          <AttachmentList :attachments="proposalToView.attachments" @preview="activeUrl = $event" />
-        </q-card-section>
-        <q-card-section class="q-pt-none">
-          <p class="doc-label">連署人（{{ proposalToView.cosigners?.length ?? 0 }}）</p>
-          <div class="row q-gutter-xs">
-            <span v-for="cosigner in proposalToView.cosigners || []" :key="cosigner.name" class="status status--gold">
-              <q-icon name="person" aria-hidden="true" />{{ cosigner.classNum + cosigner.jobTitle + cosigner.name }}
-            </span>
+          <div v-if="proposalToView.attachments && proposalToView.attachments.length > 0">
+            <p class="doc-label">附件</p>
+            <AttachmentList :attachments="proposalToView.attachments" @preview="activeUrl = $event" />
           </div>
-          <div v-if="!proposalToView.cosigners || proposalToView.cosigners.length === 0" class="muted">無連署人</div>
-          <p class="muted text-caption q-mt-md q-mb-none">ID：{{ proposalToView.id }}</p>
+          <div>
+            <p class="doc-label">連署人（{{ proposalToView.cosigners?.length ?? 0 }}）</p>
+            <div class="row q-gutter-xs">
+              <span v-for="cosigner in proposalToView.cosigners || []" :key="cosigner.name" class="status status--gold">
+                <q-icon name="person" aria-hidden="true" />{{ cosigner.classNum + cosigner.jobTitle + cosigner.name }}
+              </span>
+            </div>
+            <div v-if="!proposalToView.cosigners || proposalToView.cosigners.length === 0" class="muted">無連署人</div>
+            <p class="muted text-caption q-mt-md q-mb-none">ID：{{ proposalToView.id }}</p>
+          </div>
         </q-card-section>
       </q-card>
     </q-dialog>
@@ -188,6 +182,7 @@ import AttachmentList from 'components/AttachmentList.vue';
 import FilePreviewDialog from 'components/FilePreviewDialog.vue';
 import PageHeader from 'components/PageHeader.vue';
 import EmptyState from 'components/EmptyState.vue';
+import DialogHeader from 'components/DialogHeader.vue';
 import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import type { QTableColumn } from 'quasar';
 import { getDocs, doc, updateDoc, setDoc, getCountFromServer } from 'firebase/firestore';

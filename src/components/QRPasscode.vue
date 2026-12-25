@@ -20,8 +20,9 @@
     </figcaption>
 
     <q-dialog v-if="compact" v-model="expanded">
-      <q-card class="qr-dialog">
-        <q-card-section class="column items-center">
+      <q-card class="qr-dialog dialog-sheet">
+        <DialogHeader title="簽到 QR Code" closable @close="expanded = false" />
+        <q-card-section class="dialog-body column items-center no-wrap">
           <div class="qr__code qr__code--dialog">
             <!-- eslint-disable-next-line vue/no-v-html -- the same locally generated markup as above -->
             <span class="qr__svg" role="img" aria-label="簽到 QR Code" v-html="svg"></span>
@@ -34,9 +35,6 @@
             </strong>
           </div>
         </q-card-section>
-        <q-card-actions align="right" class="dialog-actions">
-          <q-btn v-close-popup flat label="關閉" />
-        </q-card-actions>
       </q-card>
     </q-dialog>
   </figure>
@@ -51,6 +49,7 @@ import { useDocument, useFirestore } from 'vuefire';
 import { Role } from 'app/shared/models';
 import { loggedInUser, loggedInUserClaims } from 'src/lib/auth';
 import { guardListener } from 'src/lib/errors/firestore-errors';
+import DialogHeader from 'components/DialogHeader.vue';
 
 /**
  * This used to render through `@chenfengyuan/vue-qrcode`, which is written
@@ -141,7 +140,8 @@ watchEffect((onCleanup) => {
 }
 
 .qr__code--dialog {
-  width: min(70vw, 60vh, 560px);
+  flex: none;
+  width: min(100%, 60vh, 560px);
 }
 
 button.qr__code {
@@ -220,7 +220,15 @@ button.qr__code:active {
   font-size: 36px;
 }
 
+/* Wider than other dialogs: the code is there to be scanned from a distance. */
 .qr-dialog {
-  max-width: 95vw !important;
+  width: min(600px, calc(100vw - 32px)) !important;
+  max-width: 100vw !important;
+}
+
+@media (max-width: 599px) {
+  .qr-dialog {
+    width: 100vw !important;
+  }
 }
 </style>

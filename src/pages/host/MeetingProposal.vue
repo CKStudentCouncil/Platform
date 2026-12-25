@@ -49,13 +49,8 @@
     </div>
   </q-page>
   <q-dialog v-model="managingVotables" :maximized="$q.screen.lt.sm">
-    <q-card class="dialog-wide">
-      <q-card-section class="row justify-end q-pb-none">
-        <q-btn v-close-popup flat round icon="close" aria-label="關閉" />
-      </q-card-section>
-      <q-card-section class="q-pt-none">
-        <ManageVotablesPage :meeting-id="meetingId" :proposal-id="proposalId" embed />
-      </q-card-section>
+    <q-card class="dialog-wide dialog-sheet">
+      <ManageVotablesPage :meeting-id="meetingId" :proposal-id="proposalId" embed @close="managingVotables = false" />
     </q-card>
   </q-dialog>
 </template>

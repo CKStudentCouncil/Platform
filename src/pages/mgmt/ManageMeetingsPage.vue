@@ -98,11 +98,9 @@
   </q-page>
 
   <q-dialog :model-value="action === 'edit' || action === 'add'" :maximized="$q.screen.lt.sm" @update:model-value="action = ''">
-    <q-card>
-      <q-card-section>
-        <h2 class="dialog-title">{{ action == 'edit' ? '編輯' : '新增' }}會議</h2>
-      </q-card-section>
-      <q-card-section class="form-stack q-pt-none">
+    <q-card class="dialog-sheet">
+      <DialogHeader :title="action == 'edit' ? '編輯會議' : '新增會議'" />
+      <q-card-section class="dialog-body form-stack">
         <q-input v-model="targetMeeting.name" outlined label="會議名稱" />
         <div class="row items-center q-gutter-sm">
           <span class="muted">套用範本</span>
@@ -178,6 +176,7 @@ import { meetingSubject, MEETING_LOCATION, openInLawSite } from 'src/lib/law-exp
 import { exportVotingData } from 'src/lib/voting-export';
 import PageHeader from 'components/PageHeader.vue';
 import EmptyState from 'components/EmptyState.vue';
+import DialogHeader from 'components/DialogHeader.vue';
 
 const columns = [
   { name: 'name', label: '會議名稱', field: 'name', sortable: true, align: 'left' },

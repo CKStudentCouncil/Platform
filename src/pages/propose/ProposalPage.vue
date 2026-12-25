@@ -106,10 +106,7 @@
 
     <q-dialog v-model="showAddDialog" persistent maximized transition-show="slide-up" transition-hide="slide-down">
       <q-card class="composer">
-        <div class="composer__head">
-          <h2 class="dialog-title">新增提案</h2>
-          <q-btn flat round icon="close" :aria-label="createdProposalId ? '關閉' : '取消'" @click="cancelDialog" />
-        </div>
+        <DialogHeader title="新增提案" closable :close-label="createdProposalId ? '關閉' : '取消'" @close="cancelDialog" />
 
         <div class="composer__body">
           <q-stepper v-model="step" flat color="accent" done-color="accent" active-color="accent" animated class="composer__stepper">
@@ -219,6 +216,7 @@ import AttachmentList from 'components/AttachmentList.vue';
 import FilePreviewDialog from 'components/FilePreviewDialog.vue';
 import PageHeader from 'components/PageHeader.vue';
 import EmptyState from 'components/EmptyState.vue';
+import DialogHeader from 'components/DialogHeader.vue';
 import { onMounted, onUnmounted, ref, watch, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import type { QForm, QTableColumn } from 'quasar';
@@ -716,24 +714,15 @@ onMounted(() => {
   background: var(--bg);
 }
 
-.composer__head,
 .composer__actions {
   display: flex;
   flex: none;
   align-items: center;
   gap: 8px;
   padding: 10px 16px;
-  background: var(--surface);
-}
-
-.composer__head {
-  justify-content: space-between;
-  border-bottom: 1px solid var(--separator);
-}
-
-.composer__actions {
-  border-top: 1px solid var(--separator);
   padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--separator);
+  background: var(--surface);
 }
 
 .composer__body {

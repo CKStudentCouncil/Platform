@@ -72,12 +72,10 @@
   </q-page>
 
   <q-dialog v-model="dialog" :maximized="$q.screen.lt.sm">
-    <q-card>
-      <q-form @submit="submit()">
-        <q-card-section>
-          <h2 class="dialog-title">{{ action == 'add' ? '新增帳號' : '編輯帳號' }}</h2>
-        </q-card-section>
-        <q-card-section class="form-stack q-pt-none">
+    <q-card class="dialog-sheet">
+      <q-form class="dialog-column" @submit="submit()">
+        <DialogHeader :title="action == 'add' ? '新增帳號' : '編輯帳號'" />
+        <q-card-section class="dialog-body form-stack">
           <q-input v-model="targetUser.name" outlined :readonly="action == 'edit'" label="姓名" />
           <q-input v-model="targetUser.email" outlined :readonly="action == 'edit'" label="Email" type="email" />
           <q-input v-model="targetUser.schoolNumber" outlined label="學號" inputmode="numeric" />
@@ -96,12 +94,9 @@
   </q-dialog>
 
   <q-dialog v-model="removing" persistent :maximized="$q.screen.lt.sm">
-    <q-card class="removal">
-      <q-card-section>
-        <h2 class="dialog-title">批次刪除帳號</h2>
-        <p class="muted q-mb-none">勾選要刪除的帳號。預設全選，但不包含目前登入的帳號與系統管理帳號。</p>
-      </q-card-section>
-      <q-card-section class="q-pt-none">
+    <q-card class="dialog-sheet">
+      <DialogHeader title="批次刪除帳號" subtitle="勾選要刪除的帳號。預設全選，但不包含目前登入的帳號與系統管理帳號。" />
+      <q-card-section class="q-pb-sm">
         <q-input v-model="removalFilter" outlined dense placeholder="搜尋姓名、學號、班級" aria-label="搜尋要刪除的帳號">
           <template v-slot:prepend>
             <q-icon name="search" />
@@ -150,6 +145,7 @@ import { useCurrentUser } from 'vuefire';
 import { ROOT_USER_ID } from 'app/shared/constants';
 import PageHeader from 'components/PageHeader.vue';
 import EmptyState from 'components/EmptyState.vue';
+import DialogHeader from 'components/DialogHeader.vue';
 
 const columns = [
   { name: 'name', label: '姓名', field: 'name', sortable: true, align: 'left' },
@@ -414,18 +410,15 @@ void load();
 </script>
 
 <style scoped>
-.removal {
-  display: flex;
-  flex-direction: column;
-}
-
+/* The list is what scrolls: the search above it and the footer below it stay put. */
 .removal__list {
+  flex: 1 1 auto;
+  min-height: 0;
   max-height: 45vh;
 }
 
 @media (max-width: 599px) {
   .removal__list {
-    flex: 1;
     max-height: none;
   }
 }

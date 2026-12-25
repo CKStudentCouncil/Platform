@@ -1,5 +1,5 @@
 <template>
-  <component :is="embed ? 'div' : QPage">
+  <component :is="embed ? 'div' : QPage" :class="{ 'dialog-column': embed }">
     <q-tabs v-if="!embed" class="section-tabs" no-caps dense align="left">
       <q-route-tab :to="'/meetings/' + meetingId" label="會議" />
       <q-route-tab :to="`/meetings/${meetingId.length == 0 ? '' : meetingId + '/'}proposals/${proposalId}`" label="提案" />
@@ -9,17 +9,16 @@
         label="投票案件"
       />
     </q-tabs>
+    <DialogHeader v-if="embed" title="管理議案" closable @close="emit('close')">
+      <q-btn unelevated color="primary" icon="add" label="新增提案" @click="add" />
+    </DialogHeader>
     <EmptyState v-if="meetingId.length == 0 && !embed" icon="event" title="請先選擇一個會議">
       <q-btn unelevated color="primary" label="前往會議管理" to="/meetings" />
     </EmptyState>
-    <div v-else :class="embed ? '' : 'page'">
+    <div v-else :class="embed ? 'dialog-body' : 'page'">
       <PageHeader v-if="!embed" title="提案" :subtitle="meeting?.name">
         <q-btn unelevated color="primary" icon="add" label="新增提案" @click="add" />
       </PageHeader>
-      <div v-else class="section-head">
-        <h2 class="section-title">管理議案</h2>
-        <q-btn unelevated color="primary" icon="add" label="新增提案" @click="add" />
-      </div>
       <p v-if="proposals.length > 1" class="muted">拖曳左側把手，或使用上下箭頭調整議案順序。</p>
 
       <VueDraggable v-model="proposals" class="sortable-list" handle=".drag-handle" :animation="200" @update="rearrange()">
@@ -59,11 +58,9 @@
   </component>
 
   <q-dialog v-model="dialog" persistent :maximized="$q.screen.lt.sm">
-    <q-card class="dialog-wide">
-      <q-card-section>
-        <h2 class="dialog-title">{{ action == 'edit' ? '編輯' : '新增' }}提案</h2>
-      </q-card-section>
-      <q-card-section class="form-stack q-pt-none">
+    <q-card class="dialog-wide dialog-sheet">
+      <DialogHeader :title="action == 'edit' ? '編輯提案' : '新增提案'" />
+      <q-card-section class="dialog-body form-stack">
         <q-input v-model="target.title" outlined label="標題" />
         <q-input v-model="target.proposer" outlined label="提案人" />
         <q-input v-model="target.content" outlined autogrow label="內容" input-class="agenda-content" />
@@ -79,11 +76,9 @@
   </q-dialog>
 
   <q-dialog :model-value="!!copyingProp" persistent>
-    <q-card>
-      <q-card-section>
-        <h2 class="dialog-title">複製提案至其他會議</h2>
-      </q-card-section>
-      <q-card-section class="form-stack q-pt-none">
+    <q-card class="dialog-sheet">
+      <DialogHeader title="複製提案至其他會議" />
+      <q-card-section class="dialog-body form-stack">
         <q-select v-model="copyingTo" outlined :loading="meetingsLoading" :option-label="(m) => m.name" :options="meetings" label="選擇會議" />
         <q-checkbox v-model="copyVotables" label="複製投票案件" />
       </q-card-section>
@@ -115,6 +110,10 @@ import ProposalDisplay from 'components/ProposalDisplay.vue';
 import AttachmentUploader from 'components/AttachmentUploader.vue';
 import PageHeader from 'components/PageHeader.vue';
 import EmptyState from 'components/EmptyState.vue';
+import DialogHeader from 'components/DialogHeader.vue';
+
+/** `close` is the embedded page's close button: the dialog around it belongs to the parent. */
+const emit = defineEmits<{ close: [] }>();
 
 const props = defineProps({
   meetingId: {

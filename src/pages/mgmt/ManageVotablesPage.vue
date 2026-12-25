@@ -1,5 +1,5 @@
 <template>
-  <component :is="embed ? 'div' : QPage">
+  <component :is="embed ? 'div' : QPage" :class="{ 'dialog-column': embed }">
     <q-tabs v-if="!embed" class="section-tabs" no-caps dense align="left">
       <q-route-tab :to="'/meetings/' + meetingId" label="會議" />
       <q-route-tab :to="`/meetings/${meetingId.length == 0 ? '' : meetingId + '/'}proposals/${proposalId}`" label="提案" />
@@ -8,18 +8,21 @@
         label="投票案件"
       />
     </q-tabs>
+    <DialogHeader v-if="embed" title="管理投票案件" closable @close="emit('close')">
+      <q-btn unelevated color="primary" icon="add" :label="$q.screen.lt.sm ? '新增' : '新增投票案件'" aria-label="新增投票案件" @click="add" />
+    </DialogHeader>
     <EmptyState v-if="meetingId.length == 0 && !embed" icon="event" title="請先選擇一個會議">
       <q-btn unelevated color="primary" label="前往會議管理" to="/meetings" />
     </EmptyState>
     <EmptyState v-else-if="proposalId.length == 0 && !embed" icon="description" title="請先選擇一個提案">
       <q-btn unelevated color="primary" label="選擇提案" :to="`/meetings/${meetingId}/proposals`" />
     </EmptyState>
-    <div v-else :class="embed ? '' : 'page'">
+    <div v-else :class="embed ? 'dialog-body' : 'page'">
       <PageHeader v-if="!embed" title="投票案件" />
-      <h2 v-else class="section-title q-mb-md">管理投票案件</h2>
 
       <div class="row q-gutter-sm q-mb-md">
-        <q-btn unelevated color="primary" icon="add" label="新增投票案件" @click="add" />
+        <!-- In the dialog, adding sits in the header beside close. -->
+        <q-btn v-if="!embed" unelevated color="primary" icon="add" label="新增投票案件" @click="add" />
         <q-btn-dropdown unelevated no-caps class="btn-tonal" icon="bolt" label="快速新增">
           <q-list>
             <q-item v-close-popup clickable @click="addLegislationVotables">
@@ -77,11 +80,9 @@
   </component>
 
   <q-dialog v-model="dialog" persistent :maximized="$q.screen.lt.sm">
-    <q-card>
-      <q-card-section>
-        <h2 class="dialog-title">{{ action == 'edit' ? '編輯' : '新增' }}投票案件</h2>
-      </q-card-section>
-      <q-card-section class="form-stack q-pt-none">
+    <q-card class="dialog-sheet">
+      <DialogHeader :title="action == 'edit' ? '編輯投票案件' : '新增投票案件'" />
+      <q-card-section class="dialog-body form-stack">
         <q-input v-model="target.question" outlined autogrow label="問題" />
         <q-select v-model="target.type" outlined :option-label="(o) => o.translation" :options="Object.values(VotableType.VALUES)" label="門檻" />
         <p class="doc-label q-mb-none">選項</p>
@@ -121,7 +122,11 @@ import { deleteDoc, doc, setDoc, updateDoc } from 'firebase/firestore';
 import ListEditor from 'components/ListEditor.vue';
 import PageHeader from 'components/PageHeader.vue';
 import EmptyState from 'components/EmptyState.vue';
+import DialogHeader from 'components/DialogHeader.vue';
 import { exportVotingData } from 'src/lib/voting-export';
+
+/** `close` is the embedded page's close button: the dialog around it belongs to the parent. */
+const emit = defineEmits<{ close: [] }>();
 
 const props = defineProps({
   meetingId: {

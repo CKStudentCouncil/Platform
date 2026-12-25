@@ -1,11 +1,8 @@
 <template>
   <q-dialog v-model="parentValue">
-    <q-card>
-      <q-card-section class="dialog-head">
-        <h2 class="dialog-title">{{ register ? '註冊帳號' : '登入' }}</h2>
-        <q-btn v-close-popup flat round dense icon="close" aria-label="關閉" />
-      </q-card-section>
-      <q-card-section class="form-stack">
+    <q-card class="dialog-sheet">
+      <DialogHeader :title="register ? '註冊帳號' : '登入'" closable @close="parentValue = false" />
+      <q-card-section class="dialog-body form-stack">
         <template v-if="register">
           <p class="q-ma-none muted">這場會議開放註冊。註冊後即可以班級學號登入並簽到。</p>
           <q-btn
@@ -68,12 +65,10 @@
   </q-dialog>
 
   <q-dialog v-model="simpleLoginDialogOpen">
-    <q-card>
-      <q-form @submit="simpleLogin">
-        <q-card-section>
-          <h2 class="dialog-title">使用班級學號登入</h2>
-        </q-card-section>
-        <q-card-section class="form-stack q-pt-none">
+    <q-card class="dialog-sheet">
+      <q-form class="dialog-column" @submit="simpleLogin">
+        <DialogHeader title="使用班級學號登入" />
+        <q-card-section class="dialog-body form-stack">
           <q-input
             v-model="schoolNumber"
             outlined
@@ -96,12 +91,10 @@
   </q-dialog>
 
   <q-dialog v-model="registerDialogOpen">
-    <q-card>
-      <q-form @submit="submitRegistration">
-        <q-card-section>
-          <h2 class="dialog-title">註冊帳號</h2>
-        </q-card-section>
-        <q-card-section class="form-stack q-pt-none">
+    <q-card class="dialog-sheet">
+      <q-form class="dialog-column" @submit="submitRegistration">
+        <DialogHeader title="註冊帳號" />
+        <q-card-section class="dialog-body form-stack">
           <q-input v-model="schoolNumber" outlined lazy-rules label="學號" hint="八碼數字" inputmode="numeric" :rules="schoolNumberRule" />
           <q-input v-model="clazz" outlined lazy-rules label="班級" hint="例：101" inputmode="numeric" :rules="clazzRule" />
           <q-input v-model="seatNumber" outlined lazy-rules label="座號" hint="例：7" inputmode="numeric" :rules="seatNumberRule" />
@@ -123,6 +116,7 @@ import { notifyError } from 'src/lib/notify';
 import { computed, ref } from 'vue';
 import { useFunction } from 'boot/vuefire';
 import { Loading } from 'quasar';
+import DialogHeader from 'components/DialogHeader.vue';
 
 const emit = defineEmits(['update:modelValue']);
 const props = defineProps({

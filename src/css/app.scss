@@ -309,23 +309,196 @@ body.body--dark {
   }
 }
 
+/* ─────────────────────────────────  Dialogs  ─────────────────────────────── */
+
+// Every dialog is a sheet in three parts: header, body, footer. Only the body scrolls, so the title,
+// close and confirm buttons stay in reach, and the scrollbar stays out of the rounded corners.
+.q-dialog__inner > .q-card.dialog-sheet {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+// What stands between the card and its three parts (a q-form, an embedded page) has to pass the height on.
+.dialog-column {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.dialog-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  // Less on the right: the close button brings its own air.
+  padding: 12px 14px 12px 20px;
+  border-bottom: 1px solid var(--separator);
+  background: var(--surface);
+}
+
+.dialog-header__text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dialog-header__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
 .dialog-title {
   font-size: 20px;
   font-weight: 700;
-  line-height: 1.5;
+  line-height: 1.4;
+  letter-spacing: 0;
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
-.dialog-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
+.dialog-subtitle {
+  margin: 2px 0 0;
+  color: var(--label-2);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+// The same height as the buttons beside it, at both pointer sizes.
+.q-btn.q-btn--round.dialog-close {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  background: var(--fill);
+  color: var(--label);
+
+  .q-icon {
+    font-size: 20px;
+  }
+}
+
+@media (pointer: coarse) {
+  .q-btn.q-btn--round.dialog-close {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .dialog-header__actions .q-btn {
+    min-height: 44px;
+  }
+}
+
+.dialog-sheet .dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 20px 20px;
+}
+
+// With a mouse, a slim bar without arrows that stops short of the sheet's rounded bottom.
+@media (pointer: fine) {
+  .dialog-sheet .dialog-body::-webkit-scrollbar {
+    width: 12px;
+  }
+
+  .dialog-sheet .dialog-body::-webkit-scrollbar-track {
+    margin-block: 4px var(--radius-sheet);
+  }
+
+  .dialog-sheet .dialog-body::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background: rgba(120, 120, 128, 0.5) padding-box;
+  }
+}
+
+// Records inside a dialog sit one step above it.
+.dialog-body .q-card,
+.dialog-body .surface {
+  background: var(--surface-2);
 }
 
 .dialog-actions {
+  flex: none;
   padding: 12px 16px 16px;
   gap: 8px;
+}
+
+.q-dialog .dialog-actions {
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--separator);
+
+  // The gap already spaces them; Quasar's margin would double it.
+  > .q-btn-item + .q-btn-item {
+    margin-left: 0;
+  }
+}
+
+// 取消 and 關閉 are buttons too, not loose words beside a filled one.
+.q-dialog .dialog-actions .q-btn--flat,
+.q-dialog-plugin .q-card__actions .q-btn--flat {
+  background: var(--fill);
+}
+
+.q-dialog .dialog-actions > .q-btn,
+.q-dialog-plugin .q-card__actions > .q-btn {
+  min-width: 88px;
+}
+
+// Confirmations and prompts made by `Dialog.create`, to match the rest.
+.q-dialog-plugin {
+  .q-dialog__title {
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.4;
+    letter-spacing: 0;
+  }
+
+  .q-card__actions {
+    padding: 8px 16px 16px;
+  }
+}
+
+@media (max-width: 599px) {
+  .dialog-header {
+    gap: 8px;
+    padding-left: 16px;
+    padding-right: 10px;
+  }
+
+  .dialog-sheet .dialog-body {
+    padding: 16px;
+  }
+
+  .q-dialog .dialog-actions {
+    padding: 12px 16px 16px;
+
+    // Full width, within reach of the thumb.
+    > .q-btn {
+      flex: 1;
+      min-height: 48px;
+    }
+  }
+}
+
+// A full-screen dialog reaches under the notch and the home indicator.
+.q-dialog__inner--maximized {
+  .dialog-header {
+    padding-top: calc(12px + env(safe-area-inset-top));
+  }
+
+  .dialog-actions {
+    padding-bottom: calc(16px + env(safe-area-inset-bottom));
+  }
 }
 
 .form-stack {
