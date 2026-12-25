@@ -1,59 +1,88 @@
 <template>
   <q-page>
     <AttendanceTabs />
+    <div class="page">
+      <PageHeader title="訴訟文書" :subtitle="`${getCurrentReign()} 屆期班代連續缺席名單`" />
 
-    <q-card flat bordered class="rounded-borders q-ma-md q-pa-md">
-      <div class="row q-gutter-md items-center">
-        <div class="col-grow">
-          <q-input v-model.number="requirement" type="number" label="連續缺席門檻 (次)" :rules="[(val) => val > 0 || '門檻必須大於 0']" dense />
-          <q-input v-model.text="representativeClazz" type="text" label="紀律委員會召集委員班級" dense />
-          <br />
-          <q-input v-model.text="representativeName" type="text" label="紀律委員會召集委員姓名" dense />
-        </div>
-      </div>
-    </q-card>
-
-    <q-table
-      :rows="filtered_serial_absences"
-      :columns="tableColumns"
-      :title="`${getCurrentReign()} 班代連續缺席名單`"
-      :loading="!accounts"
-      row-key="clazz"
-      class="rounded-borders shadow-2 q-ma-md"
-    >
-      <template v-slot:body-cell-actions="props">
-        <q-td :props="props" style="text-align: center">
-          <q-btn icon="edit" class="text-blue-9" round flat size="md" @click="exportSpeakerAdvisory([props.row])">
-            <q-tooltip>{{ props.row.clazz }} 起草議長函</q-tooltip>
-          </q-btn>
-          <q-btn icon="description" class="text-amber-9" round flat size="" @click="exportIndictment([props.row])">
-            <q-tooltip>{{ props.row.clazz }} 起草訴狀</q-tooltip>
-          </q-btn>
-        </q-td>
-      </template>
-    </q-table>
-
-    <q-dialog v-model="showJsonDialog" persistent>
-      <q-card style="max-width: 700px; min-width: 300px">
+      <q-card class="q-mb-md">
         <q-card-section>
-          <div class="text-h6" align="center">
-            {{ dialogTitle }}
+          <p class="muted">起草文件前，請先填寫紀律委員會召集委員的班級與姓名。</p>
+          <div class="row q-col-gutter-md">
+            <div class="col-12 col-sm-4">
+              <q-input v-model.number="requirement" outlined type="number" min="1" label="連續缺席門檻（次）" :rules="[(val) => val > 0 || '門檻必須大於 0']" />
+            </div>
+            <div class="col-12 col-sm-4">
+              <q-input v-model="representativeClazz" outlined label="召集委員班級" inputmode="numeric" />
+            </div>
+            <div class="col-12 col-sm-4">
+              <q-input v-model="representativeName" outlined label="召集委員姓名" />
+            </div>
           </div>
+        </q-card-section>
+      </q-card>
+
+      <q-table
+        v-model:pagination="pagination"
+        flat
+        class="surface actions-pinned"
+        :rows="filtered_serial_absences"
+        :columns="tableColumns"
+        :loading="loading"
+        row-key="clazz"
+        :grid="$q.screen.lt.sm"
+      >
+        <template v-slot:body-cell-actions="props">
+          <q-td :props="props">
+            <div class="row-actions">
+              <q-btn flat icon="mail" label="議長函" :aria-label="`起草 ${props.row.clazz} 班議長函`" @click="exportSpeakerAdvisory([props.row])" />
+              <q-btn
+                unelevated
+                class="btn-tonal"
+                icon="gavel"
+                label="訴狀"
+                :aria-label="`起草 ${props.row.clazz} 班訴狀`"
+                @click="exportIndictment([props.row])"
+              />
+            </div>
+          </q-td>
+        </template>
+
+        <template v-slot:item="props">
+          <div class="col-12 q-pa-sm">
+            <div class="record-card surface">
+              <div class="record-card__title">{{ props.row.clazz }} 班</div>
+              <div class="record-card__meta"><span>連續缺席 {{ props.row.count }} 次</span></div>
+              <div class="record-card__actions">
+                <q-space />
+                <q-btn flat icon="mail" label="議長函" @click="exportSpeakerAdvisory([props.row])" />
+                <q-btn unelevated class="btn-tonal" icon="gavel" label="訴狀" @click="exportIndictment([props.row])" />
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <template v-slot:no-data>
+          <EmptyState class="full-width" icon="task_alt" :title="`沒有班級連續缺席達 ${requirement || 0} 次`" />
+        </template>
+      </q-table>
+    </div>
+
+    <q-dialog v-model="showJsonDialog" persistent :maximized="$q.screen.lt.sm">
+      <q-card class="dialog-wide">
+        <q-card-section>
+          <h2 class="dialog-title">{{ dialogTitle }}</h2>
         </q-card-section>
 
         <q-card-section class="q-pt-none" v-if="showJsonContent">
-          <p class="text-body2 text-grey-7 q-mb-md">已生成文件內容,點擊「起草」按鈕將自動複製並開啟填寫頁面</p>
-          <q-input v-model="generatedJson" type="textarea" readonly outlined :rows="10" class="json-textarea" @click="selectAllText" />
-          <div class="q-mt-sm">
-            <q-btn size="sm" color="secondary" icon="content_copy" label="手動複製" @click="copyJson" flat />
-          </div>
+          <p class="muted">已產生文件內容。按「起草」會自動複製內容，並開啟填寫頁面。</p>
+          <q-input v-model="generatedJson" type="textarea" readonly outlined :rows="10" class="json-textarea" aria-label="文件內容" @click="selectAllText" />
+          <q-btn class="q-mt-sm" icon="content_copy" label="手動複製" @click="copyJson" flat />
         </q-card-section>
 
-        <q-card-actions align="center">
-          <q-btn flat label="關閉" color="grey" v-close-popup />
-          <q-btn label="起草" color="primary" icon-right="open_in_new" @click="copyAndOpenPage" />
+        <q-card-actions align="right" class="dialog-actions">
+          <q-btn flat label="關閉" v-close-popup />
+          <q-btn unelevated label="起草" color="primary" icon-right="open_in_new" @click="copyAndOpenPage" />
         </q-card-actions>
-        <div class="q-pa-sm"></div>
       </q-card>
     </q-dialog>
   </q-page>
@@ -61,6 +90,8 @@
 
 <script lang="ts" setup>
 import AttendanceTabs from 'components/AttendanceTabs.vue';
+import PageHeader from 'components/PageHeader.vue';
+import EmptyState from 'components/EmptyState.vue';
 import { Role } from 'app/shared/models';
 import { getCurrentReign } from 'app/shared/utils';
 import { getAllUsers } from 'src/lib/auth';
@@ -75,10 +106,12 @@ import { copyToClipboard, date, Loading, Notify } from 'quasar';
 const tableColumns: QTableColumn[] = [
   { name: 'clazz', label: '班級', field: 'clazz', sortable: true, align: 'left' },
   { name: 'count', label: '連續缺席次數', field: 'count', sortable: true, align: 'left', format: (val: number) => `${val} 次` },
-  { name: 'actions', label: '操作', field: 'actions', align: 'center' },
+  { name: 'actions', label: '操作', field: 'actions', align: 'right' },
 ];
 
 const accounts = ref(null as Account[] | null);
+const loading = ref(true);
+const pagination = ref({ sortBy: 'count', descending: true, rowsPerPage: 20 });
 const streaks = ref<Record<string, number>>({});
 const requirement = ref(3);
 
@@ -306,12 +339,13 @@ Promise.all([getAllUsers(), getMeetingsOfCurrentReign()])
     accounts.value = users;
     streaks.value = consecutiveAbsences(users, reignMeetings);
   })
-  .catch((e) => notifyError('載入資料失敗', e));
+  .catch((e) => notifyError('載入資料失敗', e))
+  .finally(() => (loading.value = false));
 </script>
 
 <style scoped>
 .json-textarea :deep(textarea) {
-  font-family: 'Courier New', Courier, monospace;
-  font-size: 11px;
+  font-family: ui-monospace, 'SF Mono', Consolas, monospace;
+  font-size: 13px;
 }
 </style>

@@ -1,10 +1,44 @@
 <template>
-  <figure v-if="passcode" :style="`transform: scale(${size});transform-origin: 0% 0% 0px;`" class="qrcode">
-    <!-- eslint-disable-next-line vue/no-v-html -- `svg` is markup that `qrcode`
-         generated locally from the URL below; nothing user-authored reaches it. -->
-    <div class="qrcode__code" v-html="svg"></div>
-    <div class="text-h4" style="text-align: center">簽到碼：{{ passcode }}</div>
-    <img alt="cksc" class="qrcode__image" src="/icon.png" v-if="$q.screen.gt.sm" />
+  <figure v-if="passcode" class="qr" :class="{ 'qr--compact': compact }">
+    <component
+      :is="compact ? 'button' : 'div'"
+      :type="compact ? 'button' : undefined"
+      class="qr__code"
+      :aria-label="compact ? '放大簽到 QR Code' : undefined"
+      @click="compact && (expanded = true)"
+    >
+      <!-- eslint-disable-next-line vue/no-v-html -- `svg` is markup that `qrcode`
+           generated locally from the URL below; nothing user-authored reaches it. -->
+      <span class="qr__svg" role="img" aria-label="簽到 QR Code" v-html="svg"></span>
+      <img alt="" class="qr__seal" src="/icon.png" />
+    </component>
+    <figcaption class="qr__caption">
+      簽到碼
+      <strong class="qr__passcode">
+        <span v-for="(part, index) of passcodeParts" :key="index">{{ part }}</span>
+      </strong>
+    </figcaption>
+
+    <q-dialog v-if="compact" v-model="expanded">
+      <q-card class="qr-dialog">
+        <q-card-section class="column items-center">
+          <div class="qr__code qr__code--dialog">
+            <!-- eslint-disable-next-line vue/no-v-html -- the same locally generated markup as above -->
+            <span class="qr__svg" role="img" aria-label="簽到 QR Code" v-html="svg"></span>
+            <img alt="" class="qr__seal" src="/icon.png" />
+          </div>
+          <div class="qr__caption qr__caption--dialog">
+            簽到碼
+            <strong class="qr__passcode">
+              <span v-for="(part, index) of passcodeParts" :key="index">{{ part }}</span>
+            </strong>
+          </div>
+        </q-card-section>
+        <q-card-actions align="right" class="dialog-actions">
+          <q-btn v-close-popup flat label="關閉" />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
   </figure>
 </template>
 
@@ -34,17 +68,16 @@ import { guardListener } from 'src/lib/errors/firestore-errors';
  * *appended* each regeneration to the same `<svg>` instead of replacing it, so
  * every re-render stacked another copy inside the element.
  */
-const props = defineProps({
-  meetingId: { type: String, required: true },
-  size: {
-    type: Number,
-    default: 1.0,
-  },
-});
+const props = defineProps<{
+  meetingId: string;
+  /** A small card for the sidebar; pressing it shows the code large. */
+  compact?: boolean;
+}>();
 
 const currentHost = window.location.origin.replace(/\/+$/, '');
 const screenHeight = screen.height;
 const screenWidth = screen.width;
+const expanded = ref(false);
 
 const db = useFirestore();
 const checkInRef = computed(() =>
@@ -52,6 +85,8 @@ const checkInRef = computed(() =>
 );
 const checkIn = guardListener(useDocument<{ passcode: string }>(checkInRef, { reset: true }), 'QRPasscode meetingCheckIn');
 const passcode = computed(() => checkIn.value?.passcode);
+/** In groups of four so it can be read out and typed; the groups are spacing only, not characters. */
+const passcodeParts = computed(() => passcode.value?.match(/.{1,4}/g) ?? []);
 
 const svg = ref('');
 watchEffect((onCleanup) => {
@@ -67,6 +102,7 @@ watchEffect((onCleanup) => {
   QRCode.toString(`${currentHost}/punch_in/${passcode.value}`, {
     type: 'svg',
     errorCorrectionLevel: 'Q',
+    margin: 2,
     width: Math.min(screenWidth, screenHeight) * 0.4,
   })
     .then((markup) => {
@@ -83,20 +119,108 @@ watchEffect((onCleanup) => {
 </script>
 
 <style scoped>
-.qrcode {
-  display: inline-block;
-  font-size: 0;
-  margin-bottom: 0;
-  position: relative;
+.qr {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
 }
 
-.qrcode__image {
-  height: 18.4%;
-  left: 50%;
+/* White behind the code in both schemes: scanners need dark modules on a light ground. */
+.qr__code {
+  position: relative;
+  display: block;
+  width: min(100%, 420px);
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-card);
   overflow: hidden;
+  background: #fff;
+}
+
+.qr__code--dialog {
+  width: min(70vw, 60vh, 560px);
+}
+
+button.qr__code {
+  cursor: zoom-in;
+  transition: transform var(--fast) var(--ease);
+}
+
+button.qr__code:active {
+  transform: scale(0.97);
+}
+
+/* In the sidebar: a row, so that it fits under the menu on a laptop screen. */
+.qr--compact {
+  flex-direction: row;
+  gap: 12px;
+  padding: 8px;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-card);
+}
+
+.qr--compact .qr__code {
+  flex: none;
+  width: 72px;
+  border-radius: 8px;
+}
+
+.qr__svg,
+.qr__svg :deep(svg) {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.qr__seal {
   position: absolute;
-  top: 46%;
+  left: 50%;
+  top: 50%;
+  width: 18%;
   transform: translate(-50%, -50%);
-  width: 20%;
+}
+
+.qr__caption {
+  color: var(--label-2);
+  font-size: 15px;
+  text-align: center;
+}
+
+.qr__passcode {
+  display: flex;
+  justify-content: center;
+  gap: 0.45em;
+  color: var(--label);
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, Menlo, monospace;
+  font-size: 28px;
+  line-height: 1.5;
+}
+
+.qr--compact .qr__caption {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  font-size: 13px;
+}
+
+.qr--compact .qr__passcode {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  font-size: 15px;
+}
+
+.qr__caption--dialog {
+  margin-top: 16px;
+}
+
+.qr__caption--dialog .qr__passcode {
+  font-size: 36px;
+}
+
+.qr-dialog {
+  max-width: 95vw !important;
 }
 </style>

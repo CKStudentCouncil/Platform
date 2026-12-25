@@ -1,31 +1,43 @@
 <template>
   <HostTabs agenda :meeting-id="selectedMeeting?.id" :proposal-id="activeProposalId" />
-  <q-page padding>
-    <div class="q-gutter-md">
-      <q-btn color="primary" icon="settings" label="管理議案" @click="managingProposals = true" />
-      <q-card v-for="prop of sortedProposals" :key="prop.order" :class="activeProposalId == prop.id ? 'bg-green-1' : ''">
-        <q-card-section>
-          <div class="text-h6">{{ prop.title }}</div>
-        </q-card-section>
-        <q-separator />
-        <q-card-section>
-          <div class="text-subtitle1">提案人：{{ prop.proposer }}</div>
-          <div style="white-space: pre-wrap">{{ prop.content }}</div>
-        </q-card-section>
-        <q-separator />
-        <q-card-actions>
-          <q-btn color="positive" flat label="開始審理" @click="selectProposal(prop as AgendaProposalId)" />
-        </q-card-actions>
-      </q-card>
-    </div>
+  <q-page class="page">
+    <PageHeader title="議程" :subtitle="selectedMeeting?.name">
+      <q-btn unelevated class="btn-tonal" icon="settings" label="管理議案" @click="managingProposals = true" />
+    </PageHeader>
+
+    <ol class="agenda">
+      <li
+        v-for="(prop, index) of sortedProposals"
+        :key="prop.id"
+        class="surface agenda__item"
+        :class="{ 'agenda__item--active': selectedMeeting?.activeProposal === prop.id }"
+      >
+        <span class="agenda__number" aria-hidden="true">{{ index + 1 }}</span>
+        <div class="agenda__body">
+          <span v-if="selectedMeeting?.activeProposal === prop.id" class="status status--gold q-mb-xs">
+            <span class="status__dot" aria-hidden="true"></span>審理中
+          </span>
+          <h2 class="doc-title">{{ prop.title }}</h2>
+          <p class="muted agenda__proposer">提案人：{{ prop.proposer }}</p>
+          <p v-if="prop.content" class="doc-body clamp-3 q-ma-none">{{ prop.content }}</p>
+        </div>
+        <q-btn
+          unelevated
+          color="primary"
+          class="agenda__action"
+          :label="selectedMeeting?.activeProposal === prop.id ? '繼續審理' : '開始審理'"
+          @click="selectProposal(prop as AgendaProposalId)"
+        />
+      </li>
+    </ol>
+    <EmptyState v-if="!sortedProposals.length" class="surface" icon="format_list_numbered" title="議程上還沒有議案" hint="從「管理議案」加入本次要審理的議案。" />
   </q-page>
-  <q-dialog v-model="managingProposals">
-    <q-card>
-      <q-card-section>
-        <q-toolbar>
-          <q-space />
-          <q-btn v-close-popup dense flat icon="close" round />
-        </q-toolbar>
+  <q-dialog v-model="managingProposals" :maximized="$q.screen.lt.sm">
+    <q-card class="dialog-wide">
+      <q-card-section class="row justify-end q-pb-none">
+        <q-btn v-close-popup flat round icon="close" aria-label="關閉" />
+      </q-card-section>
+      <q-card-section class="q-pt-none">
         <ManageAgendaPage :meeting-id="route.params.id as string" embed />
       </q-card-section>
     </q-card>
@@ -34,6 +46,8 @@
 
 <script lang="ts" setup>
 import HostTabs from 'components/HostTabs.vue';
+import PageHeader from 'components/PageHeader.vue';
+import EmptyState from 'components/EmptyState.vue';
 import { useDocument, useFirestore } from 'vuefire';
 import { useRoute, useRouter } from 'vue-router';
 import { doc, updateDoc } from 'firebase/firestore';
@@ -43,7 +57,6 @@ import { meetingConverter, rawMeetingCollection } from 'src/lib/models/meeting';
 import { notifyError } from 'src/lib/notify';
 import type { AgendaProposalId } from 'src/lib/models/agenda';
 import { computed, ref, watch } from 'vue';
-import { QBtn } from 'quasar';
 import ManageAgendaPage from 'pages/mgmt/ManageAgendaPage.vue';
 
 const db = useFirestore();
@@ -81,4 +94,63 @@ async function selectProposal(proposal: AgendaProposalId) {
 }
 </script>
 
-<style scoped></style>
+<style scoped>
+.agenda {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agenda__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 20px;
+}
+
+.agenda__item--active {
+  box-shadow: 0 0 0 2px var(--gold-text);
+}
+
+/* The order of business is a real sequence, so the items are numbered. */
+.agenda__number {
+  flex: none;
+  min-width: 32px;
+  color: var(--gold-text);
+  font-size: 28px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.agenda__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.agenda__proposer {
+  margin: 4px 0 8px;
+  font-size: 14px;
+}
+
+.agenda__action {
+  flex: none;
+}
+
+@media (max-width: 599px) {
+  .agenda__item {
+    flex-wrap: wrap;
+  }
+
+  .agenda__body {
+    flex-basis: calc(100% - 48px);
+  }
+
+  .agenda__action {
+    width: 100%;
+  }
+}
+</style>

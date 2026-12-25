@@ -21,7 +21,8 @@ export default defineConfig((ctx) => {
 
     css: ['app.scss'],
 
-    extras: ['roboto-font', 'material-icons'],
+    // Text uses the system's own Chinese and Latin fonts (see `--font-ui`), so no Roboto here.
+    extras: ['material-icons'],
 
     build: {
       // @quasar/app-vite v3 ships only '@' -> /src and '#q-app'; it dropped the
@@ -121,7 +122,8 @@ export default defineConfig((ctx) => {
     },
 
     framework: {
-      config: {},
+      // Follow the system's light or dark setting; there is deliberately no switch in the app.
+      config: { dark: 'auto' },
       lang: 'zh-TW', // Quasar language pack
       plugins: ['Loading', 'Notify', 'Dialog'],
     },

@@ -1,13 +1,21 @@
 <template>
-  <div class="q-gutter-md row items-start">
-    <q-file v-model="files" filled label="選擇檔案 (或拖至此，可多選)" multiple style="max-width: 300px" :error="error" error-message="請按下上傳按鈕再繼續！" @input="check">
+  <div class="uploader">
+    <q-file
+      v-model="files"
+      outlined
+      multiple
+      use-chips
+      class="uploader__file"
+      label="選擇檔案（可多選或拖放）"
+      :error="error"
+      error-message="請按下上傳按鈕再繼續！"
+      @input="check"
+    >
       <template v-slot:prepend>
         <q-icon name="attach_file" />
       </template>
     </q-file>
-    <q-btn class="row" color="primary" dense @click="upload" no-caps :disable="uploading">
-      <div><q-icon name="cloud_upload" /><br>上傳並加入附件</div>
-    </q-btn>
+    <q-btn unelevated class="btn-tonal uploader__button" icon="cloud_upload" label="上傳並加入附件" :disable="uploading" @click="upload" />
   </div>
 </template>
 
@@ -152,4 +160,19 @@ defineExpose({
 });
 </script>
 
-<style scoped></style>
+<style scoped>
+.uploader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.uploader__file {
+  flex: 1 1 240px;
+}
+
+.uploader__button {
+  min-height: 56px;
+}
+</style>

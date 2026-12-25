@@ -1,20 +1,30 @@
 <template>
-  <q-page padding>
-    <div v-if="!meeting" class="text-h5">載入中...</div>
-    <div v-if="meeting && new Date().valueOf() < meeting.start.valueOf()">
-      <div class="text-h5">{{ meeting.name }} 請假</div>
-      <div class="text-h5">開會時間：{{ meeting.start.toLocaleString() }}</div>
-      <q-input v-model="reason" label="請假原因" />
-      <div v-if="absence" class="q-gutter-md">
-        <div class="text-h6">你已在 {{ absence.scheduledAt.toDate().toLocaleString() }} 請假</div>
-        <q-btn color="primary" label="編輯請假原因" @click="scheduleAbsence" />
-        <q-btn color="negative" label="取消請假" @click="cancelAbsence()" />
-      </div>
-      <q-btn v-else color="primary" label="請假" @click="scheduleAbsence" />
+  <q-page class="page page--narrow">
+    <div v-if="!meeting" class="flex flex-center column q-gutter-md q-pa-xl">
+      <q-spinner size="32px" />
+      <p class="muted">載入中</p>
     </div>
-    <div v-if="meeting && new Date().valueOf() >= meeting.start.valueOf()">
-      <div class="text-h5">開會時間已到，無法請假</div>
-    </div>
+    <template v-else>
+      <PageHeader title="請假" :subtitle="`${meeting.name}，${formatMeetingTime(meeting.start)} 開會`" />
+      <EmptyState
+        v-if="new Date().valueOf() >= meeting.start.valueOf()"
+        class="surface"
+        icon="event_busy"
+        title="開會時間已到，無法請假"
+        hint="如有特殊情況，請直接聯絡秘書處。"
+      />
+      <section v-else class="surface q-pa-lg form-stack">
+        <p v-if="absence" class="status status--warning absence-status" role="status">
+          <q-icon name="event_available" aria-hidden="true" />
+          已於 {{ formatDateTime(absence.scheduledAt.toDate()) }} 請假
+        </p>
+        <q-input v-model="reason" outlined autogrow label="請假原因" hint="例：段考重補考、公假" />
+        <div class="row q-gutter-sm q-mt-sm">
+          <q-btn unelevated color="primary" class="btn-large col" :loading="saving" :label="absence ? '更新請假原因' : '送出請假'" @click="scheduleAbsence" />
+          <q-btn v-if="absence" outline color="negative" class="btn-large" label="取消請假" :disable="saving" @click="cancelAbsence()" />
+        </div>
+      </section>
+    </template>
   </q-page>
   <LoginDialog v-model="loginDialog" />
 </template>
@@ -23,11 +33,14 @@
 import { Role } from 'app/shared/models';
 import { loggedInUser, loggedInUserClaims } from 'src/lib/auth';
 import { guardListener, reportListenerError } from 'src/lib/errors/firestore-errors';
+import { formatDateTime, formatMeetingTime } from 'src/lib/format';
 import { rawMeetingCollection } from 'src/lib/models/meeting';
 import { notifyError, notifySuccess } from 'src/lib/notify';
 import type { MeetingId, ScheduledAbsence } from 'src/lib/models/meeting';
 import { useRoute } from 'vue-router';
 import LoginDialog from 'components/LoginDialog.vue';
+import PageHeader from 'components/PageHeader.vue';
+import EmptyState from 'components/EmptyState.vue';
 import { computed, ref, shallowRef, watch } from 'vue';
 import { useDocument, useFirestore } from 'vuefire';
 import { doc, getDoc } from 'firebase/firestore';
@@ -37,6 +50,7 @@ const route = useRoute();
 const meetingId = (route.params.id as string | undefined) ?? '';
 const loginDialog = ref(!loggedInUser.value);
 const reason = ref('');
+const saving = ref(false);
 
 // `firestore.rules` requires `request.auth != null` to read `meetings`, and
 // this page is reached straight from a shared link, so the first render is
@@ -91,6 +105,7 @@ async function scheduleAbsence() {
     notifyError('請填寫請假原因');
     return;
   }
+  saving.value = true;
   try {
     await setScheduledAbsence({ meetingId, reason: reason.value });
     notifySuccess('請假成功');
@@ -98,17 +113,28 @@ async function scheduleAbsence() {
     // Without this the rejection escaped as an unhandled `permission-denied`,
     // and the user was left staring at a button that silently did nothing.
     notifyError('請假失敗', e);
+  } finally {
+    saving.value = false;
   }
 }
 
 async function cancelAbsence() {
+  saving.value = true;
   try {
     await setScheduledAbsence({ meetingId, reason: null });
     notifySuccess('已取消請假');
   } catch (e) {
     notifyError('取消請假失敗', e);
+  } finally {
+    saving.value = false;
   }
 }
 </script>
 
-<style scoped></style>
+<style scoped>
+.absence-status {
+  align-self: flex-start;
+  margin: 0;
+  white-space: normal;
+}
+</style>

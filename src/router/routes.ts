@@ -24,7 +24,7 @@ const routes: RouteRecordRaw[] = [
 
       // Hosting a meeting
       { path: 'meeting_host', component: () => import('pages/host/MeetingHostPage.vue') },
-      { path: 'meeting_host/passive', component: () => import('pages/host/MeetingPassiveDisplay.vue') },
+      { path: 'meeting_host/passive', component: () => import('pages/host/MeetingPassiveDisplay.vue'), meta: { presentation: true } },
       { path: 'meeting_host/:id', component: () => import('pages/host/MeetingPunchIn.vue') },
       { path: 'meeting_host/:id/agenda', component: () => import('pages/host/MeetingAgenda.vue') },
       { path: 'meeting_host/:id/agenda/:proposalId', component: () => import('pages/host/MeetingProposal.vue') },

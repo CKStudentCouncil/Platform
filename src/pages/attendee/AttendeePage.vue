@@ -1,71 +1,104 @@
 <template>
-  <q-page v-if="meeting" padding>
-    <div v-if="!activeProposal" class="text-h6">
-      {{ loggedInUserClaims.clazz }} {{ translateRole(loggedInUserClaims.role) }}
-      {{ cleanseName(loggedInUser?.displayName) }} 您好：<br />請等待會議主席開始審理議案
-    </div>
-    <div v-if="activeProposal && !activeVotable">
-      <div class="text-h5 q-mb-sm q-mt-sm">正在審理議案</div>
-      <q-btn
-        v-if="!activeProposal.speakRequests.includes(loggedInUserClaims.clazz)"
-        class="q-mb-md text-h6 full-width"
-        color="primary"
-        icon="chat"
-        label="請求發言"
-        @click="requestToSpeak()"
-      />
-      <q-btn
-        v-else
-        class="q-mb-md text-h6 full-width"
-        color="negative"
-        icon="speaker_notes_off"
-        label="撤回發言請求"
-        @click="withdrawSpeakRequest()"
-      />
-      <ProposalDisplay :proposal="activeProposal" />
-    </div>
-    <q-btn
-      v-if="!activeVotable || !activeVotable"
-      class="q-mt-md text-h6 full-width"
-      color="secondary"
-      icon="visibility"
-      label="檢視本次會議議案"
-      @click="viewOtherProposals()"
-    />
-    <div v-if="activeVotable">
-      <div class="text-h6 q-mb-sm">請<b class="text-h5">點兩下</b>以送出投票，送出後無法更改</div>
-      <q-card>
-        <q-card-section>
-          <div class="text-h4">{{ activeVotable.question }}</div>
-        </q-card-section>
-        <q-separator />
-        <q-card-section class="row">
-          <q-btn
+  <q-page v-if="meeting" class="page page--narrow column no-wrap">
+    <header class="attendee-head">
+      <p class="attendee-head__meeting">{{ meeting.name }}</p>
+      <span class="status status--positive">
+        <q-icon name="check_circle" aria-hidden="true" />
+        {{ loggedInUserClaims.clazz }} 班已簽到
+      </span>
+    </header>
+
+    <Transition name="swap" mode="out-in">
+      <section v-if="activeVotable" key="ballot" class="ballot" :aria-busy="casting">
+        <h1 class="ballot__question">{{ activeVotable.question }}</h1>
+        <p v-if="!voted" class="muted q-mb-md">點選一個選項，再按下方的「送出」（或再點一次同一個選項）。送出後無法更改。</p>
+        <p v-else class="ballot__done" role="status">
+          <span class="stamp" aria-hidden="true">已投</span>
+          <span>您的一票已送出：<strong>{{ voted }}</strong></span>
+        </p>
+        <div class="ballot__choices">
+          <button
             v-for="choice of activeVotable.choices"
             :key="choice"
-            :class="'row full-width q-mr-md text-h4 q-mb-xl' + (selectedChoice == choice ? ' bg-amber' : '') + (voted == choice ? ' bg-green' : '')"
-            :disable="!!voted"
-            :label="choice"
+            type="button"
+            class="choice"
+            :class="{ 'choice--selected': selectedChoice === choice, 'choice--voted': voted === choice }"
+            :aria-pressed="selectedChoice === choice || voted === choice"
+            :disabled="!!voted || casting"
             @click="select(choice)"
           >
-          </q-btn>
-        </q-card-section>
-      </q-card>
+            <q-icon
+              class="choice__mark"
+              aria-hidden="true"
+              :name="voted === choice ? 'check_circle' : selectedChoice === choice ? 'radio_button_checked' : 'radio_button_unchecked'"
+            />
+            <span class="choice__label">{{ choice }}</span>
+          </button>
+        </div>
+      </section>
+
+      <section v-else-if="activeProposal" key="proposal">
+        <h1 class="section-title q-mb-sm">正在審理議案</h1>
+        <ProposalDisplay :proposal="activeProposal" />
+      </section>
+
+      <section v-else key="waiting" class="waiting surface">
+        <img src="/icon.png" alt="" width="88" height="88" />
+        <h1 class="waiting__greeting">
+          {{ loggedInUserClaims.clazz }} {{ translateRole(loggedInUserClaims.role) }}
+          {{ cleanseName(loggedInUser?.displayName) }} 您好
+        </h1>
+        <p class="status status--gold"><span class="status__dot" aria-hidden="true"></span>請等待會議主席開始審理議案</p>
+      </section>
+    </Transition>
+
+    <q-space />
+
+    <div v-if="activeVotable && !voted" class="action-bar">
+      <q-btn
+        unelevated
+        class="btn-large"
+        color="primary"
+        :disable="!selectedChoice"
+        :loading="casting"
+        :label="selectedChoice ? `送出：${selectedChoice}` : '請先選擇一個選項'"
+        @click="selectedChoice && select(selectedChoice)"
+      />
+    </div>
+    <div v-else-if="!activeVotable" class="action-bar">
+      <template v-if="activeProposal">
+        <q-btn
+          v-if="speakPosition === 0"
+          unelevated
+          class="btn-large"
+          color="primary"
+          icon="front_hand"
+          label="請求發言"
+          @click="requestToSpeak()"
+        />
+        <template v-else>
+          <p class="q-ma-none text-center" role="status">已請求發言，目前排在第 {{ speakPosition }} 位</p>
+          <q-btn outline class="btn-large" color="negative" icon="do_not_touch" label="撤回發言請求" @click="withdrawSpeakRequest()" />
+        </template>
+      </template>
+      <q-btn unelevated class="btn-large btn-tonal" icon="list_alt" label="檢視本次會議議案" @click="viewOtherProposals()" />
     </div>
   </q-page>
-  <q-dialog v-model="viewingOtherProposals" persistent>
-    <q-card :style="$q.screen.lt.sm ? 'min-width: 100vw' : 'min-width: 60vw'">
-      <q-card-section class="q-pa-none" style="width: 100%">
-        <q-toolbar>
-          <q-toolbar-title>
-            <span class="q-pl-sm text-h6">{{ meeting?.name }} 議案</span>
-          </q-toolbar-title>
-          <q-btn align="right" color="negative" flat icon="close" @click="viewingOtherProposals = false" />
-        </q-toolbar>
+  <q-page v-else class="flex flex-center column q-gutter-md">
+    <q-spinner size="32px" />
+    <p class="muted">正在載入會議</p>
+    <q-btn flat no-caps to="/punch_in" label="前往簽到頁面" />
+  </q-page>
+
+  <q-dialog v-model="viewingOtherProposals" persistent :maximized="$q.screen.lt.sm">
+    <q-card class="dialog-wide proposals-dialog">
+      <q-card-section class="dialog-head items-center proposals-dialog__head">
+        <h2 class="dialog-title">{{ meeting?.name }} 議案</h2>
+        <q-btn flat round icon="close" aria-label="關閉" @click="viewingOtherProposals = false" />
       </q-card-section>
-      <q-separator />
-      <q-card-section class="q-gutter-sm">
-        <ProposalDisplay v-for="p of proposals" :key="p.id" ref="propRefs" :proposal="p" />
+      <q-card-section class="stack">
+        <ProposalDisplay v-for="p of proposals" :key="p.id" ref="propRefs" :proposal="p" :active="p.id === meeting?.activeProposal" />
+        <EmptyState v-if="!proposals.length" icon="description" title="這場會議還沒有議案" />
       </q-card-section>
     </q-card>
   </q-dialog>
@@ -83,8 +116,9 @@ import { cleanseName } from 'src/lib/text';
 import type { AgendaProposal, AgendaProposalId, Votable } from 'src/lib/models/agenda';
 import { arrayRemove, arrayUnion, doc, getDocFromServer, getDocs, updateDoc } from 'firebase/firestore';
 import { useFunction } from 'boot/vuefire';
-import { Loading, QBtn } from 'quasar';
+import { Loading } from 'quasar';
 import ProposalDisplay from 'components/ProposalDisplay.vue';
+import EmptyState from 'components/EmptyState.vue';
 import { useDocument } from 'vuefire';
 
 const id = useRoute().params.id as string;
@@ -104,11 +138,15 @@ const activeVotableId = ref(null as string | null);
 const activeVotable = shallowRef<Votable | null>(null);
 const voted = ref<string | null>(null);
 const selectedChoice = ref(null as string | null);
+const casting = ref(false);
 const router = useRouter();
 const viewingOtherProposals = ref(false);
 const lastViewingOtherProposals = ref(false);
 const proposals = ref([] as AgendaProposalId[]);
 const propRefs = ref();
+
+/** This class's place in the speaking queue, counted from 1; 0 while it has not asked. */
+const speakPosition = computed(() => (activeProposal.value?.speakRequests.indexOf(loggedInUserClaims.clazz) ?? -1) + 1);
 
 function choiceOf(votable: Votable | null): string | null {
   for (const [choice, voters] of Object.entries(votable?.results ?? {})) {
@@ -132,6 +170,8 @@ async function loadVotable({ keepCurrent = false } = {}) {
   if (!keepCurrent || !votableId || !proposalId) {
     activeVotable.value = null;
     voted.value = null;
+    // A choice picked on the last vote must not be one tap away from being sent on this one.
+    selectedChoice.value = null;
   }
   if (!votableId || !proposalId) return;
   const votableRef = doc(rawVotableCollection(id, proposalId), votableId);
@@ -248,20 +288,27 @@ watch(
 const castVote = useFunction('castVote');
 const voteRejections = ['functions/failed-precondition', 'functions/permission-denied', 'functions/already-exists', 'functions/invalid-argument'];
 
+/** The first press picks a choice; pressing it again, or the send button, casts the vote. */
 async function select(choice: string) {
-  if (selectedChoice.value == choice) {
-    try {
-      await castVote({ meetingId: id, proposalId: activeProposalId.value, votableId: activeVotableId.value, choice });
-      voted.value = choice;
-    } catch (e) {
-      const error = e as { code?: string; message?: string };
-      const expected = voteRejections.includes(error.code ?? '');
-      notifyError(expected && error.message ? `投票失敗：${error.message}` : '投票失敗', e, { report: !expected });
-    }
-    selectedChoice.value = null;
-  } else {
+  if (casting.value || voted.value) return;
+  if (selectedChoice.value !== choice) {
     selectedChoice.value = choice;
+    return;
   }
+  const votableId = activeVotableId.value;
+  casting.value = true;
+  try {
+    await castVote({ meetingId: id, proposalId: activeProposalId.value, votableId, choice });
+    // The next vote may already be on screen if the host moved on while this was in flight.
+    if (activeVotableId.value === votableId) voted.value = choice;
+  } catch (e) {
+    const error = e as { code?: string; message?: string };
+    const expected = voteRejections.includes(error.code ?? '');
+    notifyError(expected && error.message ? `投票失敗：${error.message}` : '投票失敗', e, { report: !expected });
+  } finally {
+    casting.value = false;
+  }
+  selectedChoice.value = null;
 }
 
 async function requestToSpeak() {
@@ -311,4 +358,155 @@ async function viewOtherProposals() {
 }
 </script>
 
-<style scoped></style>
+<style scoped>
+.attendee-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.attendee-head__meeting {
+  margin: 0;
+  font-weight: 700;
+}
+
+.waiting {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 40px 24px;
+  text-align: center;
+}
+
+.waiting__greeting {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.6;
+}
+
+.waiting .status {
+  margin: 0;
+  white-space: normal;
+}
+
+.ballot__question {
+  margin: 0 0 8px;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.ballot__done {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0 0 16px;
+  font-size: 17px;
+}
+
+.stamp {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 58px;
+  height: 58px;
+  border: 3px solid var(--gold-text);
+  border-radius: 50%;
+  color: var(--gold-text);
+  font-size: 18px;
+  font-weight: 700;
+  rotate: -10deg;
+  animation: stamp 500ms var(--ease);
+}
+
+.ballot__choices {
+  display: grid;
+  gap: 12px;
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 72px;
+  padding: 14px 18px;
+  border: 2px solid var(--separator);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  color: var(--label);
+  font-family: var(--font-ui);
+  font-size: 22px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform var(--fast) var(--ease),
+    border-color var(--fast) var(--ease),
+    background-color var(--fast) var(--ease);
+}
+
+.choice:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.choice:disabled {
+  cursor: default;
+  color: var(--label-2);
+}
+
+.choice__mark {
+  flex: none;
+  font-size: 28px;
+  color: var(--label-2);
+}
+
+.choice__label {
+  overflow-wrap: anywhere;
+}
+
+.choice--selected {
+  border-color: var(--gold-text);
+  background: var(--gold-tint);
+}
+
+.choice--selected .choice__mark {
+  color: var(--gold-text);
+}
+
+.choice--voted,
+.choice--voted:disabled {
+  border-color: var(--gold);
+  background: var(--gold);
+  color: var(--on-gold);
+}
+
+.choice--voted .choice__mark {
+  color: var(--on-gold);
+}
+
+.proposals-dialog__head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--material);
+  backdrop-filter: blur(24px) saturate(1.6);
+  border-bottom: 1px solid var(--separator);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stamp {
+    animation: none;
+  }
+
+  .choice {
+    transition: none;
+  }
+}
+</style>
