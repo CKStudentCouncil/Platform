@@ -1,13 +1,45 @@
 <template>
-  <q-page v-if="passcode && passcode.length != 0" class="row items-center justify-evenly" padding>
-    <q-spinner size="10%" />
-    <h1>簽到中</h1>
+  <q-page v-if="passcode && passcode.length != 0" class="page page--narrow flex flex-center column q-gutter-md">
+    <q-spinner size="48px" color="primary" />
+    <h1 class="section-title" role="status">簽到中</h1>
   </q-page>
-  <q-page v-else padding>
-    <q-input v-model="tempPasscode" label="請輸入簽到碼" />
-    <q-btn color="primary" label="確定" @click="submit" />
-    <q-btn v-if="!scanning" :loading="loadingScanner" color="positive" label="掃描簽到碼" @click="startScanning" />
-    <qrcode-stream v-if="scanning" @detect="onDetect" />
+  <q-page v-else class="page page--narrow">
+    <section class="punch surface">
+      <img src="/icon.png" alt="" width="72" height="72" />
+      <h1 class="punch__title">{{ loggedInUserClaims.clazz ? `${loggedInUserClaims.clazz} 班簽到` : '加入會議' }}</h1>
+      <p class="muted q-ma-none">輸入投影畫面上的簽到碼，或用相機掃描 QR Code。</p>
+
+      <q-form class="form-stack full-width" @submit="submit">
+        <q-input
+          v-model="tempPasscode"
+          outlined
+          label="簽到碼"
+          input-class="punch__code"
+          autocomplete="off"
+          autocapitalize="off"
+          autocorrect="off"
+          spellcheck="false"
+          enterkeyhint="go"
+        />
+        <q-btn unelevated type="submit" color="primary" class="btn-large" label="簽到" :disable="!tempPasscode.trim()" />
+      </q-form>
+
+      <q-btn
+        v-if="!scanning"
+        unelevated
+        class="btn-large btn-tonal full-width"
+        icon="qr_code_scanner"
+        label="掃描 QR Code"
+        :loading="loadingScanner"
+        @click="startScanning"
+      />
+      <div v-else class="punch__scanner">
+        <div class="punch__camera">
+          <qrcode-stream @detect="onDetect" @error="onCameraError" />
+        </div>
+        <q-btn flat class="full-width" icon="close" label="停止掃描" @click="scanning = false" />
+      </div>
+    </section>
   </q-page>
   <LoginDialog v-model="loginDialog" :register="register" />
 </template>
@@ -58,7 +90,9 @@ watch(
 );
 
 async function submit() {
-  passcode.value = tempPasscode.value;
+  // Codes are lower-case hex. Phone keyboards capitalise the first letter, and the code is shown in
+  // groups that are easy to type with spaces.
+  passcode.value = tempPasscode.value.replace(/\s+/g, '').toLowerCase();
   await punchIn();
 }
 
@@ -76,6 +110,12 @@ async function startScanning() {
   } finally {
     loadingScanner.value = false;
   }
+}
+
+// No camera, or the person said no to it. Nothing for Sentry: typing the code still works.
+function onCameraError(error: unknown) {
+  scanning.value = false;
+  notifyError('無法開啟相機，請直接輸入簽到碼', error, { report: false });
 }
 
 async function punchIn() {
@@ -153,4 +193,40 @@ if (passcode.value.length != 0) {
 }
 </script>
 
-<style scoped></style>
+<style scoped>
+.punch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 32px 24px;
+  text-align: center;
+}
+
+.punch__title {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.punch :deep(.punch__code) {
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, Menlo, monospace;
+  font-size: 22px;
+  letter-spacing: 0.08em;
+}
+
+.punch__scanner {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.punch__camera {
+  overflow: hidden;
+  aspect-ratio: 1;
+  border-radius: var(--radius-card);
+  background: #000;
+}
+</style>

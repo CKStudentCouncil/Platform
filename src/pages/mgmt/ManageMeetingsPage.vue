@@ -1,137 +1,153 @@
 <template>
   <q-page>
-    <q-tabs align="left">
+    <q-tabs class="section-tabs" no-caps dense align="left">
       <q-route-tab :to="'/meetings/' + selected" label="會議" />
       <q-route-tab :disable="!selected" :to="`/meetings/${selected?.length == 0 ? '' : selected + '/'}proposals`" label="提案" />
       <q-route-tab disable label="投票案件" />
     </q-tabs>
-    <q-table
-      v-model:pagination="pagination"
-      :columns="columns"
-      :filter="filter"
-      :loading="Object.values(meetings).length === 0"
-      :rows="Object.values(meetings)"
-      :title="`${reign} 會議管理`"
-      :visible-columns="$q.screen.gt.xs ? ['name', 'start', 'reign'] : ['name']"
-      class="rounded-borders shadow-2 q-ma-md"
-      color="primary"
-      row-key="name"
-    >
-      <template v-slot:top-right>
-        <div class="row justify-end q-gutter-sm">
-          <q-btn icon="visibility" @click="changeReign">檢視其他屆期</q-btn>
-          <q-btn icon="add" @click="add">新增會議</q-btn>
-          <q-input v-model="filter" debounce="300" dense label="搜尋">
-            <template v-slot:append>
+    <div class="page">
+      <PageHeader title="會議管理" :subtitle="`${reign} 屆期`">
+        <q-btn unelevated color="primary" icon="add" label="新增會議" @click="add" />
+        <q-btn unelevated class="btn-tonal" icon="history" label="檢視其他屆期" @click="changeReign" />
+      </PageHeader>
+
+      <q-table
+        v-model:pagination="pagination"
+        flat
+        :columns="columns"
+        :filter="filter"
+        :loading="loading"
+        :rows="Object.values(meetings)"
+        :grid="$q.screen.lt.sm"
+        class="surface actions-pinned"
+        row-key="id"
+      >
+        <template v-slot:top-right>
+          <q-input v-model="filter" debounce="300" outlined dense class="table-search" placeholder="搜尋會議" aria-label="搜尋會議">
+            <template v-slot:prepend>
               <q-icon name="search" />
             </template>
           </q-input>
-        </div>
-      </template>
-      <template v-slot:body="props">
-        <q-tr :class="selected == props.row.id ? 'bg-green-1' : ''" :props="props">
-          <q-td v-for="col in props.cols" :key="col.name" :props="props">
-            {{ col.value }}
-          </q-td>
-          <q-td key="actions" style="text-align: right">
-            <q-btn
-              class="text-positive q-ml-sm q-mr-sm"
-              icon="check"
-              round
-              @click="
-                selected = props.row.id;
-                $router.push(`/meetings/${props.row.id}/proposals`);
-              "
-            >
-              <q-tooltip>選擇並管理提案</q-tooltip>
-            </q-btn>
-            <q-btn class="text-yellow-9 q-ml-sm q-mr-sm" icon="edit" round @click="edit(props.row)">
-              <q-tooltip>編輯</q-tooltip>
-            </q-btn>
+        </template>
 
-            <q-btn class="q-ml-sm q-mr-sm" flat icon="more_vert" round>
-              <q-tooltip>更多功能</q-tooltip>
-              <q-menu auto-close transition-hide="jump-up" transition-show="jump-down">
-                <q-list>
-                  <q-item clickable @click="copyLink(props.row)">
-                    <q-item-section avatar>
-                      <q-icon color="amber" name="content_copy" />
-                    </q-item-section>
-                    <q-item-section>複製請假連結</q-item-section>
-                  </q-item>
-                  <q-item clickable @click="exportMeetingNotice(props.row)">
-                    <q-item-section avatar>
-                      <q-icon color="amber" name="draw" />
-                    </q-item-section>
-                    <q-item-section>起草開會通知單</q-item-section>
-                  </q-item>
-                  <q-item clickable @click="exportMeetingRecord(props.row)">
-                    <q-item-section avatar>
-                      <q-icon color="brown" name="draw" />
-                    </q-item-section>
-                    <q-item-section>起草會議記錄</q-item-section>
-                  </q-item>
-                  <q-item clickable @click="exportAttendance(props.row)">
-                    <q-item-section avatar>
-                      <q-icon color="brown" name="ios_share" />
-                    </q-item-section>
-                    <q-item-section>匯出出席狀況</q-item-section>
-                  </q-item>
-                  <q-item clickable @click="del(props.row)">
-                    <q-item-section avatar>
-                      <q-icon color="red" name="delete" />
-                    </q-item-section>
-                    <q-item-section>刪除</q-item-section>
-                  </q-item>
-                </q-list>
-              </q-menu>
-            </q-btn>
-          </q-td>
-        </q-tr>
-      </template>
-    </q-table>
+        <template v-slot:body="props">
+          <q-tr :class="{ 'row-selected': selected == props.row.id }" :props="props">
+            <q-td v-for="col in props.cols" :key="col.name" :props="props" :class="{ 'cell-wrap': col.name === 'name' }">
+              <template v-if="col.name === 'actions'">
+                <div class="row-actions">
+                  <q-btn unelevated dense class="btn-tonal q-px-sm" icon="description" label="提案" @click="openProposals(props.row)" />
+                  <q-btn flat round icon="edit" :aria-label="`編輯 ${props.row.name}`" @click="edit(props.row)">
+                    <q-tooltip>編輯</q-tooltip>
+                  </q-btn>
+                  <q-btn flat round icon="more_horiz" :aria-label="`${props.row.name} 的更多功能`">
+                    <q-menu auto-close anchor="bottom right" self="top right">
+                      <q-list>
+                        <q-item v-for="entry of menu(props.row)" :key="entry.label" clickable :class="{ 'text-negative': entry.danger }" @click="entry.run()">
+                          <q-item-section avatar><q-icon :name="entry.icon" /></q-item-section>
+                          <q-item-section>{{ entry.label }}</q-item-section>
+                        </q-item>
+                      </q-list>
+                    </q-menu>
+                  </q-btn>
+                </div>
+              </template>
+              <template v-else>
+                <span v-if="col.name === 'name' && props.row.active" class="status status--positive q-mr-sm">開會中</span>
+                {{ col.value }}
+              </template>
+            </q-td>
+          </q-tr>
+        </template>
+
+        <template v-slot:item="props">
+          <div class="col-12 q-pa-sm">
+            <div class="record-card" :class="{ 'row-selected': selected == props.row.id }">
+              <div class="record-card__title">
+                <span v-if="props.row.active" class="status status--positive q-mr-sm">開會中</span>
+                {{ props.row.name }}
+              </div>
+              <div class="record-card__meta">
+                <span>{{ formatDateTime(props.row.start) }}</span>
+                <span>{{ props.row.reign }}</span>
+              </div>
+              <div class="record-card__actions">
+                <q-btn unelevated class="btn-tonal" icon="description" label="提案" @click="openProposals(props.row)" />
+                <q-btn flat icon="edit" label="編輯" @click="edit(props.row)" />
+                <q-space />
+                <q-btn flat round icon="more_horiz" :aria-label="`${props.row.name} 的更多功能`">
+                  <q-menu auto-close anchor="bottom right" self="top right">
+                    <q-list>
+                      <q-item v-for="entry of menu(props.row)" :key="entry.label" clickable :class="{ 'text-negative': entry.danger }" @click="entry.run()">
+                        <q-item-section avatar><q-icon :name="entry.icon" /></q-item-section>
+                        <q-item-section>{{ entry.label }}</q-item-section>
+                      </q-item>
+                    </q-list>
+                  </q-menu>
+                </q-btn>
+              </div>
+              <q-separator />
+            </div>
+          </div>
+        </template>
+
+        <template v-slot:no-data>
+          <EmptyState class="full-width" icon="event" title="沒有會議" :hint="filter ? '換個關鍵字試試。' : '按「新增會議」建立本屆期的第一場會議。'" />
+        </template>
+      </q-table>
+    </div>
   </q-page>
-  <q-dialog :model-value="action === 'edit' || action === 'add'">
+
+  <q-dialog :model-value="action === 'edit' || action === 'add'" :maximized="$q.screen.lt.sm" @update:model-value="action = ''">
     <q-card>
       <q-card-section>
-        <h6 class="q-ma-none">{{ action == 'edit' ? '編輯' : '新增' }}會議</h6>
+        <h2 class="dialog-title">{{ action == 'edit' ? '編輯' : '新增' }}會議</h2>
       </q-card-section>
-      <q-card-section class="q-gutter-md">
-        <q-input v-model="targetMeeting.name" label="會議名稱" />
-        <span class="template-link" @click="targetMeeting.name = `${getCurrentReign()} 第次常務會議`"> 常務會議 </span>
-        <span class="template-link" @click="targetMeeting.name = `${getCurrentReign()} 第次臨時會議`"> 臨時會議 </span>
-        <span
-          class="template-link"
-          @click="
-            targetMeeting.name = `${getCurrentReign()} 預備會議`;
-            targetMeeting.registration = true;
-          "
-        >
-          預備會議</span
-        >
-        <q-input v-model="targetMeeting.reign" label="屆期" />
-        <q-checkbox v-model="targetMeeting.registration" label="開放註冊 (預備會議用)" />
-        <q-checkbox v-model="targetMeeting.exemptFromAttendance" label="不記入出缺席 (委員會會議用)" />
-        <div class="row">
-          <q-checkbox :model-value="!!targetMeeting.customAttendanceBar" @update:model-value="editCustomAttendanceBar" label="自訂開會門檻" />
-          <q-input
-            class="q-ml-sm"
-            v-if="targetMeeting.customAttendanceBar"
-            v-model.number="targetMeeting.customAttendanceBar"
-            type="number"
+      <q-card-section class="form-stack q-pt-none">
+        <q-input v-model="targetMeeting.name" outlined label="會議名稱" />
+        <div class="row items-center q-gutter-sm">
+          <span class="muted">套用範本</span>
+          <q-btn
+            v-for="template of nameTemplates"
+            :key="template.label"
+            outline
             dense
-            label="開會門檻"
+            class="q-px-sm"
+            :label="template.label"
+            @click="useTemplate(template)"
           />
         </div>
-        <p class="q-mb-none">開會日期：</p>
-        <div class="row q-gutter-md q-ml-none">
-          <q-date v-model="targetMeeting.startDate" class="col" mask="YYYY-MM-DD" />
-          <q-time v-model="targetMeeting.startTime" class="col" format24h mask="HH:mm" />
+        <q-input v-model="targetMeeting.reign" outlined label="屆期" />
+        <div class="row q-col-gutter-sm">
+          <div class="col-7">
+            <q-input v-model="targetMeeting.startDate" outlined stack-label type="date" label="開會日期" />
+          </div>
+          <div class="col-5">
+            <q-input v-model="targetMeeting.startTime" outlined stack-label type="time" label="開會時間" />
+          </div>
         </div>
+        <div class="column">
+          <q-checkbox v-model="targetMeeting.registration" label="開放註冊 (預備會議用)" />
+          <q-checkbox v-model="targetMeeting.exemptFromAttendance" label="不記入出缺席 (委員會會議用)" />
+          <q-checkbox :model-value="!!targetMeeting.customAttendanceBar" @update:model-value="editCustomAttendanceBar" label="自訂開會門檻" />
+        </div>
+        <q-input
+          v-if="targetMeeting.customAttendanceBar"
+          v-model.number="targetMeeting.customAttendanceBar"
+          outlined
+          type="number"
+          min="1"
+          label="開會門檻（人）"
+        />
       </q-card-section>
-      <q-card-actions align="right">
-        <q-btn color="negative" flat label="取消" @click="action = ''" />
-        <q-btn color="primary" flat label="儲存" @click="submit()" />
+      <q-card-actions align="right" class="dialog-actions">
+        <q-btn flat label="取消" @click="action = ''" />
+        <q-btn
+          unelevated
+          color="primary"
+          :label="action == 'edit' ? '儲存' : '新增'"
+          :disable="!targetMeeting.name?.trim() || !targetMeeting.startDate || !targetMeeting.startTime"
+          @click="submit()"
+        />
       </q-card-actions>
     </q-card>
   </q-dialog>
@@ -143,6 +159,8 @@ import { Role } from 'app/shared/models';
 import { getCurrentReign } from 'app/shared/utils';
 import { getAllUsers } from 'src/lib/auth';
 import { classifyClasses } from 'src/lib/attendance';
+import { confirmAction } from 'src/lib/confirm';
+import { formatDateTime } from 'src/lib/format';
 import { rawProposalCollection, rawVotableCollection } from 'src/lib/models/agenda';
 import { invalidateMeetingReportCaches, meetingCollectionOfReign, meetingConverter } from 'src/lib/models/meeting';
 import { notifyError, notifySuccess } from 'src/lib/notify';
@@ -158,6 +176,8 @@ import { useFirestore } from 'vuefire';
 import { useRoute, useRouter } from 'vue-router';
 import { meetingSubject, MEETING_LOCATION, openInLawSite } from 'src/lib/law-export';
 import { exportVotingData } from 'src/lib/voting-export';
+import PageHeader from 'components/PageHeader.vue';
+import EmptyState from 'components/EmptyState.vue';
 
 const columns = [
   { name: 'name', label: '會議名稱', field: 'name', sortable: true, align: 'left' },
@@ -165,13 +185,14 @@ const columns = [
     name: 'start',
     label: '開會時間',
     field: 'start',
-    format: (val: Date) => val.toLocaleString(),
+    format: (val: Date) => formatDateTime(val),
     sortable: true,
     align: 'left',
   },
   { name: 'reign', label: '屆期', field: 'reign', sortable: true, align: 'left' },
+  { name: 'actions', label: '操作', field: () => '', align: 'right' },
 ] as QTableColumn[]; // Typescript magic requirements
-const pagination = ref({ sortBy: 'start', descending: true });
+const pagination = ref({ sortBy: 'start', descending: true, rowsPerPage: 20 });
 const filter = ref('');
 const action = ref('');
 
@@ -186,6 +207,7 @@ const route = useRoute();
 const router = useRouter();
 const reign = ref(getCurrentReign());
 const meetings = meetingCollectionOfReign(reign);
+const { pending: loading } = meetings;
 const selected = computed({
   get: () => route.params.id,
   set: (value) => {
@@ -196,6 +218,32 @@ const selected = computed({
     }
   },
 });
+
+function openProposals(row: MeetingId) {
+  selected.value = row.id;
+  void router.push(`/meetings/${row.id}/proposals`);
+}
+
+function menu(row: MeetingId) {
+  return [
+    { label: '複製請假連結', icon: 'link', run: () => void copyLink(row) },
+    { label: '起草開會通知單', icon: 'mail', run: () => void exportMeetingNotice(row) },
+    { label: '起草會議記錄', icon: 'history_edu', run: () => void exportMeetingRecord(row) },
+    { label: '匯出出席狀況', icon: 'ios_share', run: () => void exportAttendance(row) },
+    { label: '刪除會議', icon: 'delete', danger: true, run: () => void del(row) },
+  ];
+}
+
+const nameTemplates = [
+  { label: '常務會議', name: '第次常務會議', registration: false },
+  { label: '臨時會議', name: '第次臨時會議', registration: false },
+  { label: '預備會議', name: '預備會議', registration: true },
+];
+
+function useTemplate(template: (typeof nameTemplates)[number]) {
+  targetMeeting.name = `${getCurrentReign()} ${template.name}`;
+  if (template.registration) targetMeeting.registration = true;
+}
 
 function edit(row: any) {
   action.value = 'edit';
@@ -213,7 +261,7 @@ function add() {
   action.value = 'add';
   targetMeeting.name = '';
   targetMeeting.startDate = date.formatDate(new Date(), 'YYYY-MM-DD');
-  targetMeeting.startTime = date.formatDate(new Date(), 'HH:mm:ss');
+  targetMeeting.startTime = date.formatDate(new Date(), 'HH:mm');
   targetMeeting.reign = getCurrentReign();
   targetMeeting.registration = false;
   targetMeeting.exemptFromAttendance = false;
@@ -266,53 +314,58 @@ async function submit() {
   }
 }
 
-function del(row: any) {
-  Dialog.create({
+async function del(row: any) {
+  const confirmed = await confirmAction({
     title: '刪除會議',
-    message: '確定要刪除此會議嗎？',
-    cancel: true,
-    persistent: true,
-  }).onOk(async () => {
-    Loading.show();
-    try {
-      const proposals = await getDocs(rawProposalCollection(row.id));
-      for (const proposalDoc of proposals.docs) {
-        const votables = await getDocs(rawVotableCollection(row.id, proposalDoc.id));
-        const votableDeleteTasks = [];
-        for (const votableDoc of votables.docs) {
-          votableDeleteTasks.push(deleteDoc(votableDoc.ref));
-        }
-        await Promise.all(votableDeleteTasks);
-
-        await deleteDoc(proposalDoc.ref);
-      }
-
-      const meetingRef = doc(db, 'meetings', row.id).withConverter(meetingConverter);
-      await runTransaction(db, async (transaction) => {
-        // Scheduling an absence also updates the meeting, so a concurrent change
-        // forces this transaction to retry with the current class list.
-        const meeting = (await transaction.get(meetingRef)).data();
-        for (const clazz of meeting?.absentClasses ?? []) {
-          transaction.delete(doc(meetingRef.withConverter(null), 'scheduledAbsences', clazz));
-        }
-        transaction.delete(doc(db, 'meetingCheckIns', row.id));
-        transaction.delete(meetingRef);
-      });
-    } catch (e) {
-      notifyError('刪除失敗', e);
-      Loading.hide();
-      return;
-    }
-    Loading.hide();
-    invalidateMeetingReportCaches();
-    notifySuccess('成功刪除會議');
+    message: `確定要刪除「${row.name}」嗎？它的議案、投票結果與請假紀錄會一併刪除，無法復原。`,
+    confirmLabel: '刪除會議',
+    danger: true,
   });
+  if (!confirmed) return;
+
+  Loading.show();
+  try {
+    const proposals = await getDocs(rawProposalCollection(row.id));
+    for (const proposalDoc of proposals.docs) {
+      const votables = await getDocs(rawVotableCollection(row.id, proposalDoc.id));
+      const votableDeleteTasks = [];
+      for (const votableDoc of votables.docs) {
+        votableDeleteTasks.push(deleteDoc(votableDoc.ref));
+      }
+      await Promise.all(votableDeleteTasks);
+
+      await deleteDoc(proposalDoc.ref);
+    }
+
+    const meetingRef = doc(db, 'meetings', row.id).withConverter(meetingConverter);
+    await runTransaction(db, async (transaction) => {
+      // Scheduling an absence also updates the meeting, so a concurrent change
+      // forces this transaction to retry with the current class list.
+      const meeting = (await transaction.get(meetingRef)).data();
+      for (const clazz of meeting?.absentClasses ?? []) {
+        transaction.delete(doc(meetingRef.withConverter(null), 'scheduledAbsences', clazz));
+      }
+      transaction.delete(doc(db, 'meetingCheckIns', row.id));
+      transaction.delete(meetingRef);
+    });
+  } catch (e) {
+    notifyError('刪除失敗', e);
+    Loading.hide();
+    return;
+  }
+  Loading.hide();
+  invalidateMeetingReportCaches();
+  notifySuccess('成功刪除會議');
 }
 
 async function copyLink(row: any) {
   const url = window.location.origin.replace(/\/+$/, '') + '/schedule_absence/' + row.id;
-  await navigator.clipboard.writeText(url);
-  notifySuccess('已複製請假連結');
+  try {
+    await navigator.clipboard.writeText(url);
+    notifySuccess('已複製請假連結');
+  } catch (e) {
+    notifyError('複製失敗', e);
+  }
 }
 
 async function getAttendanceData(meeting: Meeting) {
@@ -334,6 +387,7 @@ async function exportAttendance(meeting: Meeting) {
       <p>請假：${data.scheduledAbsence.sort().map(escapeHtml).join('、')}；共 ${data.scheduledAbsence.length} 人</p>
       <p>缺席：${data.absent.sort().map(escapeHtml).join('、')}；共 ${data.absent.length} 人</p>
     `,
+      ok: { label: '關閉', flat: true },
       persistent: true,
       html: true,
     });
@@ -490,10 +544,11 @@ function changeReign() {
     prompt: {
       model: `${reign.value}`,
       label: '屆期',
+      outlined: true,
     },
     persistent: true,
-    ok: true,
-    cancel: true,
+    ok: { label: '檢視', unelevated: true, color: 'primary' },
+    cancel: { label: '取消', flat: true, color: 'grey-8' },
   }).onOk((data) => {
     reign.value = data.trim();
   });
@@ -507,11 +562,3 @@ function editCustomAttendanceBar(v: boolean) {
   }
 }
 </script>
-
-<style scoped>
-.template-link {
-  color: gray;
-  text-decoration: underline;
-  cursor: pointer;
-}
-</style>

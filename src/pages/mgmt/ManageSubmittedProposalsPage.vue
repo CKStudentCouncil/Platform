@@ -1,72 +1,127 @@
 <template>
-  <q-page>
-    <div class="q-ma-md">
-      <q-banner v-if="loadError" class="bg-red-1 text-negative q-mb-md" role="alert">
-        {{ loadError }}
-        <template v-slot:action>
-          <q-btn flat label="重試" :loading="loading" :disable="!canLoadProposals" @click="loadProposals" />
-        </template>
-      </q-banner>
-      <q-table :columns="columns" :filter="search" :rows="filteredProposals" :title="`${getCurrentReign()} 提案管理`" row-key="id" :loading="loading">
-        <template v-slot:top-left>
-          <div class="text-h6 q-mr-md">{{ getCurrentReign() }} 提案管理</div>
-          <q-btn-toggle v-model="activeFilter" :options="filterOptions" />
-        </template>
-        <template v-slot:top-right>
-          <q-input v-model="search" debounce="300" dense placeholder="搜尋">
-            <template v-slot:append>
-              <q-icon name="search" />
-            </template>
-          </q-input>
-        </template>
-        <template v-slot:body-cell-actions="props">
-          <q-td :props="props">
-            <q-btn class="text-grey-9 q-ml-sm q-mr-sm" round icon="visibility" @click="viewProposalDetails(props.row)">
-              <q-tooltip>檢視詳細內容</q-tooltip>
+  <q-page class="page">
+    <PageHeader title="提案管理" :subtitle="`${getCurrentReign()} 屆期收到的提案`">
+      <q-btn-toggle v-model="activeFilter" unelevated no-caps class="segmented" :options="filterOptions" />
+    </PageHeader>
+
+    <q-banner v-if="loadError" class="status--negative q-mb-md" role="alert">
+      {{ loadError }}
+      <template v-slot:action>
+        <q-btn flat label="重試" :loading="loading" :disable="!canLoadProposals" @click="loadProposals" />
+      </template>
+    </q-banner>
+
+    <q-table
+      v-model:pagination="pagination"
+      flat
+      class="surface actions-pinned"
+      :columns="columns"
+      :filter="search"
+      :filter-method="matchSearch"
+      :rows="filteredProposals"
+      :grid="$q.screen.lt.md"
+      row-key="id"
+      :loading="loading"
+    >
+      <template v-slot:top-right>
+        <q-input v-model="search" debounce="300" outlined dense class="table-search" placeholder="搜尋標題、提案人" aria-label="搜尋提案">
+          <template v-slot:prepend>
+            <q-icon name="search" />
+          </template>
+        </q-input>
+      </template>
+
+      <template v-slot:body-cell-title="props">
+        <q-td :props="props" class="cell-wrap">
+          <button type="button" class="title-link" @click="viewProposalDetails(props.row)">{{ props.row.title }}</button>
+        </q-td>
+      </template>
+
+      <template v-slot:body-cell-done="props">
+        <q-td :props="props">
+          <span class="status" :class="statusOf(props.row).tone">
+            <q-icon :name="statusOf(props.row).icon" aria-hidden="true" />{{ statusOf(props.row).label }}
+          </span>
+        </q-td>
+      </template>
+
+      <template v-slot:body-cell-actions="props">
+        <q-td :props="props">
+          <div class="row-actions">
+            <q-btn unelevated dense class="btn-tonal q-px-sm" icon="post_add" label="加入會議" :disable="!props.row.submittedAt" @click="openAddToMeeting(props.row)" />
+            <q-btn flat round icon="more_horiz" :aria-label="`「${props.row.title}」的更多功能`">
+              <q-menu auto-close anchor="bottom right" self="top right">
+                <q-list>
+                  <q-item
+                    v-for="entry of menu(props.row)"
+                    :key="entry.label"
+                    clickable
+                    :disable="entry.disabled"
+                    :class="{ 'text-negative': entry.danger }"
+                    @click="entry.run()"
+                  >
+                    <q-item-section avatar><q-icon :name="entry.icon" /></q-item-section>
+                    <q-item-section>{{ entry.label }}</q-item-section>
+                  </q-item>
+                </q-list>
+              </q-menu>
             </q-btn>
-            <q-btn :disable="!props.row.submittedAt" class="text-purple-9 q-ml-sm q-mr-sm" round icon="post_add" @click="openAddToMeeting(props.row)">
-              <q-tooltip>加入會議</q-tooltip>
-            </q-btn>
-            <q-btn class="text-blue-9 q-ml-sm q-mr-sm" round icon="link" @click="copyProposalLink(props.row)">
-              <q-tooltip>複製提案附件</q-tooltip>
-            </q-btn>
-            <q-btn class="text-blue-9 q-ml-sm q-mr-sm" round icon="content_copy" @click="copyProposalcontent(props.row)">
-              <q-tooltip>複製提案說明</q-tooltip>
-            </q-btn>
-            <q-btn
-              :disable="!props.row.submittedAt"
-              class="q-ml-sm q-mr-sm"
-              round
-              :text-color="props.row.done ? 'warning' : 'positive'"
-              :icon="props.row.done ? 'refresh' : 'check'"
-              @click="toggleDone(props.row)"
-            >
-              <q-tooltip>{{ props.row.done ? '標記為未審議' : '標記為審議完成' }}</q-tooltip>
-            </q-btn>
-            <q-btn
-              :disable="!props.row.submittedAt"
-              class="q-ml-sm q-mr-sm"
-              round
-              icon="delete"
-              text-color="negative"
-              @click="confirmDelete(props.row)"
-            >
-              <q-tooltip>刪除</q-tooltip>
-            </q-btn>
-          </q-td>
-        </template>
-      </q-table>
-    </div>
+          </div>
+        </q-td>
+      </template>
+
+      <template v-slot:item="props">
+        <div class="col-12 q-pa-sm">
+          <div class="record-card surface">
+            <button type="button" class="title-link record-card__title" @click="viewProposalDetails(props.row)">{{ props.row.title }}</button>
+            <div class="record-card__meta">
+              <span>{{ translateProposalType(props.row.type) }}</span>
+              <span>{{ formatPersonRecord(props.row.proposer) }}</span>
+              <span>{{ props.row.submittedAt ? formatDateTime(props.row.submittedAt) : '尚未提交' }}</span>
+            </div>
+            <div class="record-card__actions">
+              <span class="status" :class="statusOf(props.row).tone">
+                <q-icon :name="statusOf(props.row).icon" aria-hidden="true" />{{ statusOf(props.row).label }}
+              </span>
+              <q-space />
+              <q-btn unelevated class="btn-tonal" icon="post_add" label="加入會議" :disable="!props.row.submittedAt" @click="openAddToMeeting(props.row)" />
+              <q-btn flat round icon="more_horiz" :aria-label="`「${props.row.title}」的更多功能`">
+                <q-menu auto-close anchor="bottom right" self="top right">
+                  <q-list>
+                    <q-item
+                      v-for="entry of menu(props.row)"
+                      :key="entry.label"
+                      clickable
+                      :disable="entry.disabled"
+                      :class="{ 'text-negative': entry.danger }"
+                      @click="entry.run()"
+                    >
+                      <q-item-section avatar><q-icon :name="entry.icon" /></q-item-section>
+                      <q-item-section>{{ entry.label }}</q-item-section>
+                    </q-item>
+                  </q-list>
+                </q-menu>
+              </q-btn>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <template v-slot:no-data>
+        <EmptyState class="full-width" icon="inventory_2" :title="search ? '找不到符合的提案' : '目前沒有提案'" :hint="search ? '換個關鍵字試試。' : undefined" />
+      </template>
+    </q-table>
 
     <q-dialog v-model="showAddToMeetingDialog" persistent>
-      <q-card style="min-width: 400px">
+      <q-card>
         <q-card-section>
-          <div class="text-h6">加入會議</div>
-          <div class="text-caption text-grey">提案：{{ proposalToAdd?.title }}</div>
+          <h2 class="dialog-title">加入會議</h2>
+          <p class="muted q-mb-none">提案：{{ proposalToAdd?.title }}</p>
         </q-card-section>
-        <q-card-section class="q-gutter-sm">
+        <q-card-section class="q-pt-none">
           <q-select
             v-model="selectedMeeting"
+            outlined
             :options="meetingOptions"
             :option-label="(m) => m.name"
             :loading="meetingsLoading"
@@ -74,52 +129,53 @@
             clearable
           />
         </q-card-section>
-        <q-card-actions align="right">
+        <q-card-actions align="right" class="dialog-actions">
           <q-btn flat label="取消" v-close-popup />
-          <q-btn flat label="加入" color="primary" :disable="!selectedMeeting" @click="submitAddToMeeting" />
+          <q-btn unelevated label="加入" color="primary" :disable="!selectedMeeting" @click="submitAddToMeeting" />
         </q-card-actions>
       </q-card>
     </q-dialog>
 
-    <q-dialog v-model="showDeleteDialog">
-      <q-card>
-        <q-card-section>
-          <div class="text-h6">確認刪除</div>
+    <q-dialog v-model="showDetailsDialog" :maximized="$q.screen.lt.sm">
+      <q-card v-if="proposalToView" class="dialog-wide">
+        <q-card-section class="dialog-head">
+          <div>
+            <h2 class="doc-title">{{ proposalToView.title }}</h2>
+            <dl class="doc-meta">
+              <div>
+                <dt>類型</dt>
+                <dd>{{ translateProposalType(proposalToView.type) }}</dd>
+              </div>
+              <div>
+                <dt>提案人</dt>
+                <dd>{{ formatPersonRecord(proposalToView.proposer) }}</dd>
+              </div>
+              <div v-if="proposalToView.basis">
+                <dt>法源依據</dt>
+                <dd>{{ proposalToView.basis }}</dd>
+              </div>
+            </dl>
+          </div>
+          <q-btn v-close-popup flat round icon="close" aria-label="關閉" />
         </q-card-section>
-        <q-card-section> 確定要刪除提案「{{ proposalToDelete?.title }}」嗎？ </q-card-section>
-        <q-card-actions align="right">
-          <q-btn flat label="取消" v-close-popup />
-          <q-btn flat label="刪除" color="negative" @click="deleteProposal" />
-        </q-card-actions>
-      </q-card>
-    </q-dialog>
-
-    <q-dialog v-model="showDetailsDialog" persistent maximized>
-      <q-card v-if="proposalToView">
-        <q-card-section>
-          <div class="text-h6">{{ proposalToView.title }}(預覽)</div>
-          <div class="text-subtitle2">類型： {{ translateProposalType(proposalToView.type) }}</div>
-          <div class="text-subtitle2">提案人： {{ proposalToView.proposer }}</div>
-          <div v-if="proposalToView.basis" class="text-subtitle2">法源依據： {{ proposalToView.basis }}</div>
+        <q-card-section class="q-pt-none">
+          <p class="doc-label">提案說明</p>
+          <div class="doc-body">{{ proposalToView.content }}</div>
         </q-card-section>
-        <q-card-section>
-          <div class="text-subtitle2 q-mb-sm">提案說明：</div>
-          <div class="text-body1">{{ proposalToView.content }}</div>
+        <q-card-section v-if="proposalToView.attachments && proposalToView.attachments.length > 0" class="q-pt-none">
+          <p class="doc-label">附件</p>
+          <AttachmentList :attachments="proposalToView.attachments" @preview="activeUrl = $event" />
         </q-card-section>
-        <q-card-section v-if="proposalToView.attachments && proposalToView.attachments.length > 0">
-          <div class="text-subtitle2 q-mb-sm">附件：</div>
-          <AttachmentList :attachments="proposalToView.attachments" dense @preview="activeUrl = $event" />
+        <q-card-section class="q-pt-none">
+          <p class="doc-label">連署人（{{ proposalToView.cosigners?.length ?? 0 }}）</p>
+          <div class="row q-gutter-xs">
+            <span v-for="cosigner in proposalToView.cosigners || []" :key="cosigner.name" class="status status--gold">
+              <q-icon name="person" aria-hidden="true" />{{ cosigner.classNum + cosigner.jobTitle + cosigner.name }}
+            </span>
+          </div>
+          <div v-if="!proposalToView.cosigners || proposalToView.cosigners.length === 0" class="muted">無連署人</div>
+          <p class="muted text-caption q-mt-md q-mb-none">ID：{{ proposalToView.id }}</p>
         </q-card-section>
-        <q-card-section>
-          <div class="text-subtitle2 q-mb-sm">連署人：</div>
-          <q-chip v-for="cosigner in proposalToView.cosigners || []" :key="cosigner.name" color="primary" text-color="white" icon="person">
-            {{ cosigner.classNum + cosigner.jobTitle + cosigner.name }}
-          </q-chip>
-          <div v-if="!proposalToView.cosigners || proposalToView.cosigners.length === 0" class="text-grey-6">無連署人</div>
-        </q-card-section>
-        <q-card-actions align="right">
-          <q-btn flat label="關閉" v-close-popup />
-        </q-card-actions>
       </q-card>
     </q-dialog>
 
@@ -130,6 +186,8 @@
 <script lang="ts" setup>
 import AttachmentList from 'components/AttachmentList.vue';
 import FilePreviewDialog from 'components/FilePreviewDialog.vue';
+import PageHeader from 'components/PageHeader.vue';
+import EmptyState from 'components/EmptyState.vue';
 import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import type { QTableColumn } from 'quasar';
 import { getDocs, doc, updateDoc, setDoc, getCountFromServer } from 'firebase/firestore';
@@ -138,6 +196,8 @@ import { PROPOSAL_TYPES } from 'app/shared/proposal-types';
 import type { ProposalType } from 'app/shared/proposal-types';
 import { getCurrentReign } from 'app/shared/utils';
 import { getAllUsers, loggedInUser, loggedInUserClaims } from 'src/lib/auth';
+import { confirmAction } from 'src/lib/confirm';
+import { formatDateTime } from 'src/lib/format';
 import { rawProposalCollection } from 'src/lib/models/agenda';
 import { getMeetingsOfCurrentReign } from 'src/lib/models/meeting';
 import { deleteProposalWithEndorsements, rawUserProposalCollection, readProposalEndorsements, translateProposalType } from 'src/lib/models/user-proposal';
@@ -148,19 +208,21 @@ import type { PersonRecord, UserProposalId } from 'src/lib/models/user-proposal'
 import { Loading } from 'quasar';
 
 type FilterValue = 'all' | 'pending' | 'done';
+type Row = UserProposalId & { userId: string };
 
 const activeFilter = ref<FilterValue>('all');
 const filterOptions = [
-  { label: '未審議', value: 'pending', color: 'warning' },
-  { label: '已審議', value: 'done', color: 'positive' },
-  { label: '全部', value: 'all', color: 'accent' },
+  { label: '全部', value: 'all' },
+  { label: '未審議', value: 'pending' },
+  { label: '已審議', value: 'done' },
 ];
 
 // ── State ─────────────────────────────────────────────────────────────────────
 const search = ref('');
 const loading = ref(false);
 const loadError = ref('');
-const proposals = ref<(UserProposalId & { userId: string })[]>([]);
+const proposals = ref<Row[]>([]);
+const pagination = ref({ sortBy: 'submittedAt', descending: true, rowsPerPage: 20 });
 const canLoadProposals = computed(() => !!loggedInUser.value && loggedInUserClaims.role >= Number(Role.Secretary));
 let loadGeneration = 0;
 
@@ -175,24 +237,27 @@ const filteredProposals = computed(() => {
   }
 });
 
-const showDeleteDialog = ref(false);
-const proposalToDelete = ref<(UserProposalId & { userId: string }) | null>(null);
-
 const showAddToMeetingDialog = ref(false);
-const proposalToAdd = ref<(UserProposalId & { userId: string }) | null>(null);
+const proposalToAdd = ref<Row | null>(null);
 const selectedMeeting = ref<MeetingId | null>(null);
 // The dialog's choices, read when it opens rather than listened to for as long as the page is.
 const meetingOptions = ref<MeetingId[]>([]);
 const meetingsLoading = ref(false);
 
 const showDetailsDialog = ref(false);
-const proposalToView = ref<(UserProposalId & { userId: string }) | null>(null);
+const proposalToView = ref<Row | null>(null);
 const activeUrl = ref('');
 
 function formatPersonRecord(p: PersonRecord | string | undefined): string {
   if (!p) return '—';
   if (typeof p === 'string') return p;
   return `${p.classNum} ${p.jobTitle} ${p.name}`.trim();
+}
+
+function statusOf(proposal: Row) {
+  if (!proposal.submittedAt) return { label: '尚未提交', icon: 'edit', tone: '' };
+  if (proposal.done) return { label: '審議完成', icon: 'check_circle', tone: 'status--positive' };
+  return { label: '未審議', icon: 'schedule', tone: 'status--warning' };
 }
 
 // ── Table columns ─────────────────────────────────────────────────────────────
@@ -206,12 +271,12 @@ const columns: QTableColumn[] = [
     sortable: true,
     align: 'left',
   },
-  { name: 'proposer', label: '提案人', field: 'proposer', sortable: true, align: 'left' },
+  { name: 'proposer', label: '提案人', field: 'proposer', format: formatPersonRecord, sortable: true, align: 'left', classes: 'cell-wrap-short' },
   {
     name: 'cosigners',
-    label: '連署人',
+    label: '連署',
     field: 'cosigners',
-    format: (val: PersonRecord[]) => val?.map(formatPersonRecord).join('、') ?? '—',
+    format: (val: PersonRecord[] | undefined) => `${val?.length ?? 0} 人`,
     sortable: false,
     align: 'left',
   },
@@ -219,28 +284,23 @@ const columns: QTableColumn[] = [
     name: 'submittedAt',
     label: '提交時間',
     field: 'submittedAt',
-    format: (val: Date) => (val ? new Date(val).toLocaleString('zh-TW') : '—'),
+    format: (val: Date | undefined) => formatDateTime(val),
     sortable: true,
     align: 'left',
   },
-  {
-    name: 'done',
-    label: '狀態',
-    field: 'done',
-    format: (val: boolean) => (val ? '審議完成' : '未審議'),
-    sortable: true,
-    align: 'left',
-  },
-  { name: 'actions', label: '操作', field: '', align: 'center' },
-  {
-    name: 'id',
-    label: 'ID',
-    field: 'id',
-    format: (documentId) => documentId.slice(0, 200),
-    sortable: false,
-    align: 'left',
-  },
+  { name: 'done', label: '狀態', field: 'done', sortable: true, align: 'left' },
+  { name: 'actions', label: '操作', field: () => '', align: 'right' },
 ];
+
+/** Searches the cosigners' names and the document id too, which the table only counts or leaves out. */
+function matchSearch(rows: readonly Record<string, any>[], terms: string): Record<string, any>[] {
+  const needle = terms.trim().toLowerCase();
+  return rows.filter((row) =>
+    [row.title, translateProposalType(row.type), formatPersonRecord(row.proposer), row.id, ...(row.cosigners ?? []).map(formatPersonRecord)].some(
+      (value) => String(value ?? '').toLowerCase().includes(needle),
+    ),
+  );
+}
 
 // ── Data loading ──────────────────────────────────────────────────────────────
 async function loadProposals() {
@@ -294,7 +354,22 @@ async function loadProposals() {
 }
 
 // ── Actions ───────────────────────────────────────────────────────────────────
-async function copyProposalLink(proposal: UserProposalId & { userId: string }) {
+function menu(row: Row) {
+  return [
+    { label: '檢視詳細內容', icon: 'visibility', run: () => viewProposalDetails(row) },
+    { label: '複製附件連結', icon: 'link', run: () => void copyProposalLink(row) },
+    { label: '複製提案說明', icon: 'content_copy', run: () => void copyProposalcontent(row) },
+    {
+      label: row.done ? '標記為未審議' : '標記為審議完成',
+      icon: row.done ? 'undo' : 'check',
+      disabled: !row.submittedAt,
+      run: () => void toggleDone(row),
+    },
+    { label: '刪除提案', icon: 'delete', danger: true, disabled: !row.submittedAt, run: () => void confirmDelete(row) },
+  ];
+}
+
+async function copyProposalLink(proposal: Row) {
   const attachmentUrls = proposal.attachments?.filter((url) => url).join('\n') || '';
   if (!attachmentUrls) {
     notifyError('此提案無附件');
@@ -308,7 +383,7 @@ async function copyProposalLink(proposal: UserProposalId & { userId: string }) {
   }
 }
 
-async function copyProposalcontent(proposal: UserProposalId & { userId: string }) {
+async function copyProposalcontent(proposal: Row) {
   if (!proposal.content) {
     notifyError('此提案無說明內容');
     return;
@@ -321,7 +396,7 @@ async function copyProposalcontent(proposal: UserProposalId & { userId: string }
   }
 }
 
-async function toggleDone(proposal: UserProposalId & { userId: string }) {
+async function toggleDone(proposal: Row) {
   try {
     const collectionRef = rawUserProposalCollection(proposal.type as ProposalType, proposal.userId);
     await updateDoc(doc(collectionRef, proposal.id), { done: !proposal.done });
@@ -332,19 +407,18 @@ async function toggleDone(proposal: UserProposalId & { userId: string }) {
   }
 }
 
-function confirmDelete(proposal: UserProposalId & { userId: string }) {
-  proposalToDelete.value = proposal;
-  showDeleteDialog.value = true;
-}
-
-async function deleteProposal() {
-  if (!proposalToDelete.value) return;
+async function confirmDelete(proposal: Row) {
+  const confirmed = await confirmAction({
+    title: '刪除提案',
+    message: `確定要刪除提案「${proposal.title}」嗎？連署紀錄會一併刪除，無法復原。`,
+    confirmLabel: '刪除提案',
+    danger: true,
+  });
+  if (!confirmed) return;
   try {
-    const proposal = proposalToDelete.value;
     const collectionRef = rawUserProposalCollection(proposal.type as ProposalType, proposal.userId);
     await deleteProposalWithEndorsements(doc(collectionRef, proposal.id));
     notifySuccess('刪除提案成功');
-    showDeleteDialog.value = false;
     // Drop the row instead of calling `loadProposals()`, which lists every account's three collections again.
     proposals.value = proposals.value.filter((p) => !(p.id === proposal.id && p.type === proposal.type && p.userId === proposal.userId));
   } catch (e) {
@@ -352,7 +426,7 @@ async function deleteProposal() {
   }
 }
 
-async function openAddToMeeting(proposal: UserProposalId & { userId: string }) {
+async function openAddToMeeting(proposal: Row) {
   proposalToAdd.value = proposal;
   selectedMeeting.value = null;
   showAddToMeetingDialog.value = true;
@@ -398,7 +472,7 @@ async function submitAddToMeeting() {
   }
 }
 
-function viewProposalDetails(proposal: UserProposalId & { userId: string }) {
+function viewProposalDetails(proposal: Row) {
   proposalToView.value = proposal;
   showDetailsDialog.value = true;
 }
@@ -409,5 +483,3 @@ onBeforeUnmount(() => {
   loadGeneration++;
 });
 </script>
-
-<style scoped></style>

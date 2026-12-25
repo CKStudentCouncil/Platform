@@ -1,53 +1,105 @@
 <template>
-  <q-tabs v-if="!embed" align="left">
-    <q-route-tab :to="'/meetings/' + meetingId" label="會議" />
-    <q-route-tab :to="`/meetings/${meetingId.length == 0 ? '' : meetingId + '/'}proposals/${proposalId}`" label="提案" />
-    <q-route-tab
-      :to="`/meetings/${meetingId.length == 0 ? '' : meetingId + '/'}proposals/${proposalId.length == 0 ? '' : proposalId + '/'}votables`"
-      label="投票案件"
-    />
-  </q-tabs>
-  <span v-if="meetingId.length == 0 && !embed">請先選擇一個會議</span>
-  <span v-if="proposalId.length == 0 && !embed">請先選擇一個提案</span>
-  <q-page v-else padding>
-    <q-btn class="q-mr-md" color="primary" icon="add" label="新增投票案件" style="margin-bottom: 10px" @click="add" />
-    <q-btn class="q-mr-md" color="secondary" icon="add_task" label="新增法律投票案" style="margin-bottom: 10px" @click="addLegislationVotables" />
-    <q-btn class="q-mr-md" color="accent" icon="add_task" label="新增命令投票案" style="margin-bottom: 10px" @click="addOrderVotables" />
-    <q-btn color="primary" icon="ios_share" label="匯出投票結果" style="margin-bottom: 10px" @click="showResults" />
-    <span class="q-ml-md">提示：可以直接拖拉投票案件方塊以重新排序</span>
-    <VueDraggable v-model="votables" class="q-gutter-md" style="cursor: move" @update="rearrange()">
-      <q-card v-for="votable of votables" :key="(votable as any).id">
-        <q-card-section>
-          <div class="text-h6">{{ votable!.question }}</div>
-        </q-card-section>
-        <q-separator />
-        <q-card-section>
-          <div>門檻：{{ votable!.type.translation }}</div>
-          <div>選項：{{ votable!.choices.join('、') }}</div>
-        </q-card-section>
-        <q-separator />
-        <q-card-actions>
-          <q-btn color="primary" flat label="編輯" @click="edit(votable)" />
-          <q-btn color="negative" flat label="刪除" @click="del((votable as any).id)" />
-        </q-card-actions>
-      </q-card>
-    </VueDraggable>
-  </q-page>
-  <q-dialog v-model="dialog" persistent>
+  <component :is="embed ? 'div' : QPage">
+    <q-tabs v-if="!embed" class="section-tabs" no-caps dense align="left">
+      <q-route-tab :to="'/meetings/' + meetingId" label="會議" />
+      <q-route-tab :to="`/meetings/${meetingId.length == 0 ? '' : meetingId + '/'}proposals/${proposalId}`" label="提案" />
+      <q-route-tab
+        :to="`/meetings/${meetingId.length == 0 ? '' : meetingId + '/'}proposals/${proposalId.length == 0 ? '' : proposalId + '/'}votables`"
+        label="投票案件"
+      />
+    </q-tabs>
+    <EmptyState v-if="meetingId.length == 0 && !embed" icon="event" title="請先選擇一個會議">
+      <q-btn unelevated color="primary" label="前往會議管理" to="/meetings" />
+    </EmptyState>
+    <EmptyState v-else-if="proposalId.length == 0 && !embed" icon="description" title="請先選擇一個提案">
+      <q-btn unelevated color="primary" label="選擇提案" :to="`/meetings/${meetingId}/proposals`" />
+    </EmptyState>
+    <div v-else :class="embed ? '' : 'page'">
+      <PageHeader v-if="!embed" title="投票案件" />
+      <h2 v-else class="section-title q-mb-md">管理投票案件</h2>
+
+      <div class="row q-gutter-sm q-mb-md">
+        <q-btn unelevated color="primary" icon="add" label="新增投票案件" @click="add" />
+        <q-btn-dropdown unelevated no-caps class="btn-tonal" icon="bolt" label="快速新增">
+          <q-list>
+            <q-item v-close-popup clickable @click="addLegislationVotables">
+              <q-item-section>
+                <q-item-label>法律投票案</q-item-label>
+                <q-item-label caption>一讀、二讀、三讀共三案</q-item-label>
+              </q-item-section>
+            </q-item>
+            <q-item v-close-popup clickable @click="addOrderVotables">
+              <q-item-section>
+                <q-item-label>命令投票案</q-item-label>
+                <q-item-label caption>一讀一案</q-item-label>
+              </q-item-section>
+            </q-item>
+          </q-list>
+        </q-btn-dropdown>
+        <q-btn unelevated class="btn-tonal" icon="ios_share" label="匯出投票結果" @click="showResults" />
+      </div>
+      <p v-if="votables.length > 1" class="muted">拖曳左側把手，或使用上下箭頭調整順序。</p>
+
+      <VueDraggable v-model="votables" class="sortable-list" handle=".drag-handle" :animation="200" @update="rearrange()">
+        <div v-for="(votable, index) of votables" :key="(votable as any).id" class="sortable-item">
+          <div class="sortable-item__controls">
+            <q-btn flat round dense icon="keyboard_arrow_up" :disable="index === 0" :aria-label="`將「${votable!.question}」上移`" @click="move(index, -1)" />
+            <q-icon name="drag_indicator" class="drag-handle" aria-hidden="true" />
+            <q-btn
+              flat
+              round
+              dense
+              icon="keyboard_arrow_down"
+              :disable="index === votables.length - 1"
+              :aria-label="`將「${votable!.question}」下移`"
+              @click="move(index, 1)"
+            />
+          </div>
+          <q-card>
+            <q-card-section>
+              <h3 class="doc-title">{{ votable!.question }}</h3>
+              <p class="muted q-mt-sm q-mb-sm">{{ votable!.type.translation }}</p>
+              <div class="row q-gutter-xs">
+                <span v-for="choice of votable!.choices" :key="choice" class="status">{{ choice }}</span>
+              </div>
+            </q-card-section>
+            <q-separator />
+            <q-card-actions class="q-pa-sm">
+              <q-btn flat icon="edit" label="編輯" @click="edit(votable)" />
+              <q-space />
+              <q-btn color="negative" flat icon="delete" label="刪除" @click="del((votable as any).id)" />
+            </q-card-actions>
+          </q-card>
+        </div>
+      </VueDraggable>
+      <EmptyState v-if="!votables.length" class="surface" icon="how_to_vote" title="還沒有投票案件" hint="新增一案，或用「快速新增」帶入法律、命令的讀會流程。" />
+    </div>
+  </component>
+
+  <q-dialog v-model="dialog" persistent :maximized="$q.screen.lt.sm">
     <q-card>
       <q-card-section>
-        <h6 class="q-ma-none">{{ action == 'edit' ? '編輯' : '新增' }}投票案件</h6>
+        <h2 class="dialog-title">{{ action == 'edit' ? '編輯' : '新增' }}投票案件</h2>
       </q-card-section>
-      <q-card-section>
-        <q-input v-model="target.question" label="問題" />
-        <q-select v-model="target.type" :option-label="(o) => o.translation" :options="Object.values(VotableType.VALUES)" label="門檻" />
-        <div>選項 (若在會後編輯選項，則受刪除選項之投票結果會一並被刪除！)</div>
-        <q-btn color="primary" @click="target.choices.push('是', '否')">加入是/否</q-btn>
+      <q-card-section class="form-stack q-pt-none">
+        <q-input v-model="target.question" outlined autogrow label="問題" />
+        <q-select v-model="target.type" outlined :option-label="(o) => o.translation" :options="Object.values(VotableType.VALUES)" label="門檻" />
+        <p class="doc-label q-mb-none">選項</p>
+        <p class="muted q-ma-none">若在會後編輯選項，受刪除選項之投票結果會一併被刪除。</p>
+        <div>
+          <q-btn unelevated class="btn-tonal" label="加入「是／否」" @click="target.choices.push('是', '否')" />
+        </div>
         <ListEditor v-model="target.choices" />
       </q-card-section>
-      <q-card-actions align="right">
-        <q-btn color="negative" flat label="取消" @click="action = ''" />
-        <q-btn color="positive" flat label="確定" @click="submit()" />
+      <q-card-actions align="right" class="dialog-actions">
+        <q-btn flat label="取消" @click="action = ''" />
+        <q-btn
+          unelevated
+          color="primary"
+          :label="action == 'edit' ? '儲存' : '新增'"
+          :disable="!target.question?.trim() || !target.choices?.length"
+          @click="submit()"
+        />
       </q-card-actions>
     </q-card>
   </q-dialog>
@@ -56,6 +108,7 @@
 <script lang="ts" setup>
 import { VueDraggable } from 'vue-draggable-plus';
 import { isMissingDocument } from 'src/lib/errors/firestore-errors';
+import { confirmAction } from 'src/lib/confirm';
 import { rawVotableCollection, votableCollection, VotableType } from 'src/lib/models/agenda';
 import { notifyError, notifySuccess } from 'src/lib/notify';
 import { generateRandomText } from 'src/lib/text';
@@ -63,9 +116,11 @@ import type { Votable } from 'src/lib/models/agenda';
 import { useRoute, useRouter } from 'vue-router';
 import { computed, reactive, ref } from 'vue';
 import { useFirestore } from 'vuefire';
-import { Dialog, Loading } from 'quasar';
+import { Dialog, Loading, QPage } from 'quasar';
 import { deleteDoc, doc, setDoc, updateDoc } from 'firebase/firestore';
 import ListEditor from 'components/ListEditor.vue';
+import PageHeader from 'components/PageHeader.vue';
+import EmptyState from 'components/EmptyState.vue';
 import { exportVotingData } from 'src/lib/voting-export';
 
 const props = defineProps({
@@ -86,9 +141,11 @@ const props = defineProps({
   },
 });
 
-const meetingId = props.embed ? props.meetingId : (useRoute().params.id as string);
-const proposalId = props.embed ? props.proposalId : (useRoute().params.proposalId as string);
-const votables = !!meetingId || !!proposalId ? votableCollection(meetingId, proposalId) : ref([]);
+const route = useRoute();
+const meetingId = props.embed ? props.meetingId : ((route.params.id as string | undefined) ?? '');
+const proposalId = props.embed ? props.proposalId : ((route.params.proposalId as string | undefined) ?? '');
+// Both are needed for a path; with only one there is nothing to listen to yet.
+const votables = !!meetingId && !!proposalId ? votableCollection(meetingId, proposalId) : ref([]);
 const router = useRouter();
 const action = ref('');
 const target = reactive(
@@ -168,24 +225,26 @@ async function addOrderVotables() {
   await submit();
 }
 
-function del(id: string) {
-  Dialog.create({
+async function del(id: string) {
+  const question = (votables.value as any[]).find((votable) => votable.id === id)?.question ?? '';
+  const confirmed = await confirmAction({
     title: '刪除投票案件',
-    message: '確定要刪除此投票案件嗎？',
-    cancel: true,
-    persistent: true,
-  }).onOk(async () => {
-    Loading.show();
-    try {
-      await deleteDoc(doc(rawVotableCollection(meetingId, proposalId), id));
-    } catch (e) {
-      notifyError('刪除失敗', e);
-      return;
-    } finally {
-      Loading.hide();
-    }
-    notifySuccess('成功刪除投票案件');
+    message: `確定要刪除「${question}」嗎？已投的票也會一併刪除，無法復原。`,
+    confirmLabel: '刪除投票案件',
+    danger: true,
   });
+  if (!confirmed) return;
+
+  Loading.show();
+  try {
+    await deleteDoc(doc(rawVotableCollection(meetingId, proposalId), id));
+  } catch (e) {
+    notifyError('刪除失敗', e);
+    return;
+  } finally {
+    Loading.hide();
+  }
+  notifySuccess('成功刪除投票案件');
 }
 
 async function submit() {
@@ -215,6 +274,14 @@ async function submit() {
   Loading.hide();
   action.value = '';
   notifySuccess('成功更新投票案件');
+}
+
+/** The keyboard's way of reordering: the same write as dragging. */
+function move(index: number, delta: -1 | 1) {
+  const list = votables.value as Votable[];
+  const [moved] = list.splice(index, 1);
+  list.splice(index + delta, 0, moved!);
+  void rearrange();
 }
 
 async function rearrange() {
@@ -250,9 +317,8 @@ function showResults() {
     title: '投票結果',
     message: exportVotingData(votables.value as Votable[]),
     html: true,
+    ok: { label: '關閉', flat: true },
     persistent: true,
   });
 }
 </script>
-
-<style scoped></style>

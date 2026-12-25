@@ -1,33 +1,65 @@
 <template>
-  <AttendanceTabs />
-  <div class="q-ma-md">
-    <q-select v-model="filter" :options="meetingsOptions" label="選擇會議" />
-    <q-table
-      :columns="columns"
-      :filter="filter"
-      :loading="loading"
-      :pagination="{ rowsPerPage: 25 }"
-      :rows="absences"
-      :title="`${getCurrentReign()} 班代請假情況`"
-      row-key="name"
-    >
-      <template v-slot:top-right>
-        <q-btn :loading="loading" dense flat icon="refresh" round @click="load({ fresh: true })" />
-        <q-input v-model="filter" debounce="300" dense placeholder="搜尋">
-          <template v-slot:append>
-            <q-icon name="search" />
-          </template>
-        </q-input>
-      </template>
-    </q-table>
-  </div>
+  <q-page>
+    <AttendanceTabs />
+    <div class="page">
+      <PageHeader title="請假紀錄" :subtitle="`${getCurrentReign()} 屆期班代請假情況`">
+        <q-btn unelevated class="btn-tonal" icon="refresh" label="重新整理" :loading="loading" @click="load({ fresh: true })" />
+      </PageHeader>
+
+      <q-select v-model="meetingFilter" outlined clearable :options="meetingsOptions" label="只看某一場會議" class="q-mb-md" />
+
+      <q-table
+        v-model:pagination="pagination"
+        flat
+        class="surface"
+        :columns="columns"
+        :filter="filter"
+        :loading="loading"
+        :rows="shownAbsences"
+        :grid="$q.screen.lt.md"
+        :row-key="(row) => `${row.meeting}-${row.clazz}-${row.scheduledAt.valueOf()}`"
+      >
+        <template v-slot:top-right>
+          <q-input v-model="filter" debounce="300" outlined dense class="table-search" placeholder="搜尋班級、姓名、原因" aria-label="搜尋">
+            <template v-slot:prepend>
+              <q-icon name="search" />
+            </template>
+          </q-input>
+        </template>
+
+        <template v-slot:body-cell-reason="props">
+          <q-td :props="props" class="cell-wrap">{{ props.value }}</q-td>
+        </template>
+
+        <template v-slot:item="props">
+          <div class="col-12 col-sm-6 q-pa-sm">
+            <div class="record-card surface">
+              <div class="record-card__title">{{ props.row.clazz }} 班<span class="q-ml-sm">{{ props.row.name }}</span></div>
+              <div class="record-card__meta">
+                <span>{{ props.row.meeting }}</span>
+                <span>{{ formatDateTime(props.row.scheduledAt) }}</span>
+              </div>
+              <div>{{ props.row.reason }}</div>
+            </div>
+          </div>
+        </template>
+
+        <template v-slot:no-data>
+          <EmptyState class="full-width" icon="event_busy" :title="filter || meetingFilter ? '找不到符合的請假紀錄' : '本屆期還沒有人請假'" />
+        </template>
+      </q-table>
+    </div>
+  </q-page>
 </template>
 
 <script lang="ts" setup>
 import AttendanceTabs from 'components/AttendanceTabs.vue';
+import PageHeader from 'components/PageHeader.vue';
+import EmptyState from 'components/EmptyState.vue';
 import { getCurrentReign } from 'app/shared/utils';
 import { getAllUsers } from 'src/lib/auth';
 import { isRulesDenial } from 'src/lib/errors/firestore-errors';
+import { formatDateTime } from 'src/lib/format';
 import { getMeetingsOfCurrentReign, getScheduledAbsences } from 'src/lib/models/meeting';
 import { notifyError } from 'src/lib/notify';
 import type { Account } from 'src/lib/models/account';
@@ -50,36 +82,21 @@ interface AbsenceInfo {
 }
 
 const filter = ref('');
+const meetingFilter = ref<string | null>(null);
+const pagination = ref({ sortBy: 'scheduledAt', descending: true, rowsPerPage: 20 });
 const columns = [
   { name: 'meeting', label: '會議', field: 'meeting', sortable: true, align: 'left' },
-  {
-    name: 'clazz',
-    label: '班級',
-    field: 'clazz',
-    sortable: true,
-    align: 'left',
-  },
-  {
-    name: 'name',
-    label: '姓名',
-    field: 'name',
-    sortable: true,
-    align: 'left',
-  },
+  { name: 'clazz', label: '班級', field: 'clazz', sortable: true, align: 'left' },
+  { name: 'name', label: '姓名', field: 'name', sortable: true, align: 'left' },
   {
     name: 'scheduledAt',
     label: '請假時間',
     field: 'scheduledAt',
-    format: (value: Date) => value.toLocaleString(),
+    format: (value: Date) => formatDateTime(value),
     sortable: true,
     align: 'left',
   },
-  {
-    name: 'reason',
-    label: '原因',
-    field: 'reason',
-    align: 'left',
-  },
+  { name: 'reason', label: '原因', field: 'reason', align: 'left' },
 ] as QTableColumn[];
 
 const absences = computed(() => {
@@ -101,6 +118,9 @@ const absences = computed(() => {
   }
   return toWrite;
 });
+const shownAbsences = computed(() =>
+  meetingFilter.value ? absences.value.filter((absence) => absence.meeting === meetingFilter.value) : absences.value,
+);
 
 // Read once (and kept for a couple of minutes, shared with the other attendance tabs) rather than
 // listened to: one listener per meeting with absences re-read every absence on each visit. The
@@ -127,5 +147,3 @@ async function load({ fresh = false } = {}) {
 
 void load();
 </script>
-
-<style scoped></style>

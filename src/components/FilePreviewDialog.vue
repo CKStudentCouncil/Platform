@@ -1,12 +1,22 @@
 <template>
-  <q-dialog :model-value="!!url" persistent>
-    <q-card :style="$q.screen.lt.sm ? 'min-width: 100vw' : 'min-width: 60vw'">
-      <q-card-section style="width: 100%">
-        <q-btn class="q-mb-sm" color="negative" flat icon="close" style="float: right" @click="close" />
-        <q-btn :href="blockJavascriptUrl(url)" flat icon="open_in_new" style="float: right" target="_blank" />
+  <q-dialog :model-value="!!url" persistent :maximized="$q.screen.lt.sm">
+    <q-card class="preview">
+      <q-card-section class="dialog-head items-center q-py-sm">
+        <h2 class="dialog-title">附件預覽</h2>
+        <div class="row no-wrap q-gutter-xs">
+          <q-btn :href="blockJavascriptUrl(url)" flat round icon="open_in_new" target="_blank" aria-label="在新視窗開啟附件" />
+          <q-btn flat round icon="close" aria-label="關閉預覽" @click="close" />
+        </div>
       </q-card-section>
-      <q-card-section>
-        <iframe :height="$q.screen.height - 200" :src="blockJavascriptUrl(getGoogleFileEmbed(url))" allow="autoplay" class="no-print" width="100%" />
+      <q-card-section class="q-pt-none">
+        <iframe
+          :height="$q.screen.height - 200"
+          :src="blockJavascriptUrl(getGoogleFileEmbed(url))"
+          title="附件內容"
+          allow="autoplay"
+          class="no-print preview__frame"
+          width="100%"
+        />
       </q-card-section>
     </q-card>
   </q-dialog>
@@ -27,3 +37,23 @@ function close() {
   emit('close');
 }
 </script>
+
+<style scoped>
+.preview {
+  width: min(1000px, calc(100vw - 32px)) !important;
+  max-width: 100vw !important;
+}
+
+@media (max-width: 599px) {
+  .preview {
+    width: 100vw !important;
+  }
+}
+
+.preview__frame {
+  border: 0;
+  border-radius: var(--radius-control);
+  /* Documents assume paper, so the frame stays light in both schemes. */
+  background: #fff;
+}
+</style>

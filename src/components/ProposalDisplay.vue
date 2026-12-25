@@ -1,34 +1,40 @@
 <template>
-  <q-card>
+  <q-card class="proposal" :class="{ 'proposal--active': active }">
     <q-card-section>
-      <div class="text-h6">{{ proposal.title }}</div>
+      <span v-if="active" class="status status--gold q-mb-sm"><span class="status__dot" aria-hidden="true"></span>審理中</span>
+      <h3 class="doc-title">{{ proposal.title }}</h3>
+      <dl class="doc-meta">
+        <div>
+          <dt>提案人</dt>
+          <dd>{{ proposal.proposer }}</dd>
+        </div>
+      </dl>
     </q-card-section>
-    <q-separator />
-    <q-card-section>
-      <div class="text-subtitle1">提案人：{{ proposal.proposer }}</div>
-      <div style="white-space: pre-wrap">{{ proposal.content }}</div>
+    <q-card-section v-if="proposal.content" class="q-pt-none">
+      <div class="doc-body">{{ proposal.content }}</div>
     </q-card-section>
-    <q-separator />
-    <q-card-section>
-      <div class="text-subtitle1">附件：</div>
-      <AttachmentList :attachments="proposal.attachments" :dense="$q.screen.lt.sm" @preview="activeUrl = $event" />
+    <q-card-section v-if="proposal.attachments?.length" class="q-pt-none">
+      <p class="doc-label">附件</p>
+      <AttachmentList :attachments="proposal.attachments" @preview="activeUrl = $event" />
     </q-card-section>
-    <q-separator />
-    <q-card-actions v-if="editable">
-      <q-btn v-if="selectable" color="positive" flat label="選擇並檢視投票案件" @click="$emit('select', proposal.id)" />
-      <q-btn color="brown" flat label="複製到其他會議" @click="$emit('copy', proposal.id)" />
-      <q-btn color="primary" flat label="編輯" @click="$emit('edit', proposal.id)" />
-      <q-btn color="negative" flat label="刪除" @click="$emit('del', proposal.id)" />
-    </q-card-actions>
-    <q-card-actions v-if="endable">
-      <q-btn color="negative" flat icon="stop" label="結束議案" @click="$emit('end', proposal.id)" />
-    </q-card-actions>
+    <template v-if="editable || endable">
+      <q-separator />
+      <q-card-actions v-if="editable" class="q-pa-sm">
+        <q-btn v-if="selectable" unelevated class="btn-tonal" icon="how_to_vote" label="投票案件" @click="$emit('select', proposal.id)" />
+        <q-btn flat icon="edit" label="編輯" @click="$emit('edit', proposal.id)" />
+        <q-btn flat icon="content_copy" label="複製到其他會議" @click="$emit('copy', proposal.id)" />
+        <q-space />
+        <q-btn color="negative" flat icon="delete" label="刪除" @click="$emit('del', proposal.id)" />
+      </q-card-actions>
+      <q-card-actions v-if="endable" class="q-pa-sm">
+        <q-btn color="negative" flat icon="stop" label="結束議案" @click="$emit('end', proposal.id)" />
+      </q-card-actions>
+    </template>
   </q-card>
   <FilePreviewDialog v-model="activeUrl" @close="lastActiveUrl = ''" />
 </template>
 
 <script lang="ts" setup>
-import { QBtn } from 'quasar';
 import { ref } from 'vue';
 import AttachmentList from 'components/AttachmentList.vue';
 import FilePreviewDialog from 'components/FilePreviewDialog.vue';
@@ -49,6 +55,11 @@ defineProps({
   selectable: {
     type: Boolean,
     default: true,
+  },
+  /** The proposal the assembly is on. */
+  active: {
+    type: Boolean,
+    default: false,
   },
 });
 
@@ -78,4 +89,8 @@ defineExpose({
 });
 </script>
 
-<style scoped></style>
+<style scoped>
+.proposal--active {
+  box-shadow: 0 0 0 2px var(--gold-text);
+}
+</style>

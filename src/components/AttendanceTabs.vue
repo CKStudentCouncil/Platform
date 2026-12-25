@@ -1,9 +1,9 @@
 <template>
-  <q-tabs>
-    <q-route-tab label="檢視班代出席時數" to="/attendance" />
-    <q-route-tab label="列出連續未出席者" to="/attendance/serial_absence" />
-    <q-route-tab label="生成職務訴訟文書" to="/attendance/export_indictment" />
-    <q-route-tab label="列出請假情況" to="/attendance/scheduled_absence" />
-    <q-route-tab label="匯出期末時數與記功嘉獎表" to="/attendance/export" />
+  <q-tabs class="section-tabs" no-caps dense align="left">
+    <q-route-tab label="出席時數" to="/attendance" />
+    <q-route-tab label="連續缺席" to="/attendance/serial_absence" />
+    <q-route-tab label="訴訟文書" to="/attendance/export_indictment" />
+    <q-route-tab label="請假紀錄" to="/attendance/scheduled_absence" />
+    <q-route-tab label="期末匯出" to="/attendance/export" />
   </q-tabs>
 </template>
