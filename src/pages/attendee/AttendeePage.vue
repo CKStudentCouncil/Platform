@@ -11,7 +11,7 @@
     <Transition name="swap" mode="out-in">
       <section v-if="activeVotable" key="ballot" class="ballot" :aria-busy="casting">
         <h1 class="ballot__question">{{ activeVotable.question }}</h1>
-        <p v-if="!voted" class="muted q-mb-md">點選一個選項，再按下方的「送出」（或再點一次同一個選項）。送出後無法更改。</p>
+        <p v-if="!voted" class="ballot__hint">請<strong>點兩下</strong>以送出投票，送出後無法更改。</p>
         <p v-else class="ballot__done" role="status">
           <span class="stamp" aria-hidden="true">已投</span>
           <span>您的一票已送出：<strong>{{ voted }}</strong></span>
@@ -27,12 +27,15 @@
             :disabled="!!voted || casting"
             @click="select(choice)"
           >
+            <q-spinner v-if="casting && selectedChoice === choice" class="choice__mark" aria-hidden="true" />
             <q-icon
+              v-else
               class="choice__mark"
               aria-hidden="true"
               :name="voted === choice ? 'check_circle' : selectedChoice === choice ? 'radio_button_checked' : 'radio_button_unchecked'"
             />
             <span class="choice__label">{{ choice }}</span>
+            <span v-if="!voted && selectedChoice === choice" class="choice__next">{{ casting ? '送出中' : '再點一次送出' }}</span>
           </button>
         </div>
       </section>
@@ -54,18 +57,7 @@
 
     <q-space />
 
-    <div v-if="activeVotable && !voted" class="action-bar">
-      <q-btn
-        unelevated
-        class="btn-large"
-        color="primary"
-        :disable="!selectedChoice"
-        :loading="casting"
-        :label="selectedChoice ? `送出：${selectedChoice}` : '請先選擇一個選項'"
-        @click="selectedChoice && select(selectedChoice)"
-      />
-    </div>
-    <div v-else-if="!activeVotable" class="action-bar">
+    <div v-if="!activeVotable" class="action-bar">
       <template v-if="activeProposal">
         <q-btn
           v-if="speakPosition === 0"
@@ -286,7 +278,7 @@ watch(
 const castVote = useFunction('castVote');
 const voteRejections = ['functions/failed-precondition', 'functions/permission-denied', 'functions/already-exists', 'functions/invalid-argument'];
 
-/** The first press picks a choice; pressing it again, or the send button, casts the vote. */
+/** The first press picks a choice; pressing the same one again casts the vote. */
 async function select(choice: string) {
   if (casting.value || voted.value) return;
   if (selectedChoice.value !== choice) {
@@ -399,6 +391,15 @@ async function viewOtherProposals() {
   line-height: 1.45;
 }
 
+.ballot__hint {
+  margin: 0 0 16px;
+  font-size: 18px;
+}
+
+.ballot__hint strong {
+  font-size: 24px;
+}
+
 .ballot__done {
   display: flex;
   align-items: center;
@@ -444,6 +445,8 @@ async function viewOtherProposals() {
   font-weight: 700;
   text-align: left;
   cursor: pointer;
+  /* Two quick taps must reach the button, not zoom the page. */
+  touch-action: manipulation;
   transition:
     transform var(--fast) var(--ease),
     border-color var(--fast) var(--ease),
@@ -467,6 +470,13 @@ async function viewOtherProposals() {
 
 .choice__label {
   overflow-wrap: anywhere;
+}
+
+.choice__next {
+  flex: none;
+  margin-left: auto;
+  font-size: 15px;
+  color: var(--gold-text);
 }
 
 .choice--selected {
