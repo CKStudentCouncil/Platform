@@ -1,5 +1,15 @@
 <template>
-  <q-page v-if="passcode && passcode.length != 0" class="page page--narrow flex flex-center column q-gutter-md">
+  <q-page v-if="blocker" class="page page--narrow">
+    <EmptyState v-if="blocker === 'signed-out'" class="surface" icon="lock" :title="register ? '請先註冊再簽到' : '請先登入再簽到'" hint="完成後會自動簽到。">
+      <q-btn unelevated color="primary" class="btn-large" :label="register ? '註冊' : '登入'" @click="loginDialog = true" />
+    </EmptyState>
+    <EmptyState v-else class="surface" icon="no_accounts" title="這個帳號無法簽到" :hint="ineligibleReason">
+      <q-btn unelevated color="primary" class="btn-large" label="改用其他帳號" @click="switchAccount" />
+      <q-btn v-if="register" unelevated class="btn-large btn-tonal" label="註冊班級帳號" @click="loginDialog = true" />
+      <q-btn unelevated class="btn-large btn-tonal" label="重試" @click="punchIn" />
+    </EmptyState>
+  </q-page>
+  <q-page v-else-if="passcode && passcode.length != 0" class="page page--narrow flex flex-center column q-gutter-md">
     <q-spinner size="48px" color="primary" />
     <h1 class="section-title" role="status">簽到中</h1>
   </q-page>
@@ -46,16 +56,20 @@
 
 <script lang="ts" setup>
 import { useRoute, useRouter } from 'vue-router';
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { getDocs, query, where } from 'firebase/firestore';
 import { useFunction } from 'boot/vuefire';
 import { MEETING_ACCESS_VERSION } from 'app/shared/meeting-access';
-import { loggedInUser, loggedInUserClaims } from 'src/lib/auth';
+import { Role } from 'app/shared/models';
+import { loggedInUser, loggedInUserClaims, logout, resolveClaims } from 'src/lib/auth';
+import type { UserClaims } from 'src/lib/auth';
+import { describeAuthError } from 'src/lib/errors/auth-errors';
 import { isRulesDenial, reportListenerError } from 'src/lib/errors/firestore-errors';
 import { rawMeetingCollection } from 'src/lib/models/meeting';
 import { notifyError } from 'src/lib/notify';
 import { loadQrDecoder } from 'src/lib/qr-scanner';
 import LoginDialog from 'components/LoginDialog.vue';
+import EmptyState from 'components/EmptyState.vue';
 import { QrcodeStream } from 'vue-qrcode-reader';
 import { Notify } from 'quasar';
 
@@ -66,28 +80,31 @@ const router = useRouter();
 const scanning = ref(false);
 const loadingScanner = ref(false);
 const register = ref(false);
+/** Why the punch-in that was asked for cannot go ahead: nobody is signed in, or this account is not a class's. */
+const blocker = ref<'signed-out' | 'ineligible' | null>(null);
+let punching = false;
 // Resolved here rather than inside the handlers: `rawMeetingCollection()` calls
 // VueFire's `useFirestore()`, which is only valid inside `setup()`.
 const meetings = rawMeetingCollection();
 const checkIn = useFunction('punchIn');
+
+const ineligibleReason = computed(() => {
+  const account = loggedInUser.value?.email;
+  const who = account ? `目前登入的帳號是 ${account}。` : '';
+  if (loggedInUserClaims.role === Role.OtherDepartment.valueOf()) return `${who}其他部門使用者無法簽到。`;
+  return `${who}簽到以班級為單位，但這個帳號沒有班代身分或班級資料。`;
+});
 
 if (loggedInUserClaims.role === 25) {
   Notify.create({ type: 'negative', message: '其他部門使用者無法簽到。' });
   void router.push('/');
 }
 
-// Registered once, at setup. It used to be created inside `punchIn()`, which
-// meant a new watcher on every retry — each one calling `punchIn()` again when
-// the login finally landed.
-watch(
-  loggedInUserClaims,
-  (claims) => {
-    if (!loginDialog.value || !claims?.clazz) return;
-    loginDialog.value = false;
-    void punchIn();
-  },
-  { deep: true },
-);
+// Signing in (or registering) from here completes the punch-in that asked for it.
+// Registered once, at setup, so that a retry does not add a second watcher.
+watch(loggedInUser, (user) => {
+  if (user && blocker.value) void punchIn();
+});
 
 async function submit() {
   // Codes are lower-case hex. Phone keyboards capitalise the first letter, and the code is shown in
@@ -118,21 +135,67 @@ function onCameraError(error: unknown) {
   notifyError('無法開啟相機，請直接輸入簽到碼', error, { report: false });
 }
 
-async function punchIn() {
-  if (!loggedInUserClaims || !loggedInUserClaims.clazz) {
-    register.value = passcode.value.startsWith('reg'); // I know this looks lame, but it allows us to know whether this meeting allows registration without having to read the meeting from the database (we can't do it now, since we don't have an account yet)
-    loginDialog.value = true;
+/** What `punchIn` asks of an account on the server: a class representative or above, with a class. */
+function canPunchIn(claims: UserClaims) {
+  return !!claims.clazz && claims.role >= Role.ClassRep.valueOf();
+}
+
+function askToSignIn() {
+  blocker.value = 'signed-out';
+  loginDialog.value = true;
+}
+
+async function switchAccount() {
+  try {
+    await logout();
+  } catch (e) {
+    notifyError('登出失敗', e);
     return;
   }
+  askToSignIn();
+}
+
+async function punchIn() {
+  if (punching) return;
+  punching = true;
+  blocker.value = null;
+  loginDialog.value = false;
+  register.value = passcode.value.startsWith('reg'); // I know this looks lame, but it allows us to know whether this meeting allows registration without having to read the meeting from the database (we can't do it now, since we don't have an account yet)
   try {
+    // Waits for the session to be restored: a QR code opens this page cold, before anyone looks signed in.
+    let claims = await resolveClaims();
+    // A role or class given to the account after it signed in is only in a newer token.
+    if (claims && !canPunchIn(claims)) claims = await resolveClaims({ fresh: true });
+    if (!claims) {
+      askToSignIn();
+      return;
+    }
+    if (!canPunchIn(claims)) {
+      blocker.value = 'ineligible';
+      return;
+    }
     const { data } = await checkIn({ passcode: passcode.value });
     await router.push('/attendee/' + (data as { meetingId: string }).meetingId);
   } catch (e) {
-    const code = (e as { code?: string }).code;
-    const invalidCode = code === 'functions/not-found' || code === 'functions/invalid-argument';
-    const inactive = code === 'functions/failed-precondition';
-    notifyError(invalidCode ? '簽到碼錯誤' : inactive ? '此會議未開放簽到' : '簽到失敗', e, { report: !invalidCode && !inactive });
+    const code = (e as { code?: string }).code ?? '';
+    if (code === 'functions/unauthenticated') {
+      askToSignIn();
+      return;
+    }
+    if (code.startsWith('auth/')) {
+      notifyError('無法確認登入狀態，請檢查網路後再試一次', e, { report: describeAuthError(e).report });
+    } else {
+      const invalidCode = code === 'functions/not-found' || code === 'functions/invalid-argument';
+      const inactive = code === 'functions/failed-precondition';
+      const refused = code === 'functions/permission-denied';
+      const message = invalidCode ? '簽到碼錯誤' : inactive ? '此會議未開放簽到' : refused ? '簽到失敗：這個帳號沒有簽到權限' : '簽到失敗';
+      notifyError(message, e, { report: !invalidCode && !inactive });
+    }
+    // Back to the form with the code still in it, so trying again is one press.
+    tempPasscode.value = passcode.value;
     passcode.value = '';
+  } finally {
+    punching = false;
   }
 }
 

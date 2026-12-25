@@ -145,6 +145,24 @@ async function updateCustomClaims() {
   console.log('Custom claims updated.');
 }
 
+/**
+ * The signed-in account's claims, once Firebase has said who is signed in; `null` when nobody is.
+ *
+ * Anything that acts as soon as a page loads has to wait for this. On a fresh load the SDK has not restored
+ * the session yet, so `loggedInUser` and `loggedInUserClaims` read as signed out for someone who is signed in.
+ *
+ * @param options.fresh - fetch a new ID token first: claims given after sign-in are only in a newer one
+ */
+export async function resolveClaims({ fresh = false } = {}): Promise<UserClaims | null> {
+  await auth.authStateReady();
+  const user = auth.currentUser;
+  if (!user) return null;
+  if (fresh) await user.getIdToken(true);
+  loggedInUser.value = user;
+  await updateCustomClaims();
+  return loggedInUserClaims;
+}
+
 // Tags every event with who hit it, so an issue can be traced back to a
 // specific account and class without digging through Firebase logs.
 function updateSentryUser() {

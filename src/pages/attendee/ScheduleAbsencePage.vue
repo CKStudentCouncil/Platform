@@ -31,7 +31,7 @@
 
 <script lang="ts" setup>
 import { Role } from 'app/shared/models';
-import { loggedInUser, loggedInUserClaims } from 'src/lib/auth';
+import { loggedInUser, loggedInUserClaims, resolveClaims } from 'src/lib/auth';
 import { guardListener, reportListenerError } from 'src/lib/errors/firestore-errors';
 import { formatDateTime, formatMeetingTime } from 'src/lib/format';
 import { rawMeetingCollection } from 'src/lib/models/meeting';
@@ -48,7 +48,15 @@ import { useFunction } from 'boot/vuefire';
 
 const route = useRoute();
 const meetingId = (route.params.id as string | undefined) ?? '';
-const loginDialog = ref(!loggedInUser.value);
+const loginDialog = ref(false);
+// Only once Firebase has said that nobody is signed in: on a fresh load it has not said anything yet, and
+// asking then asked people who already were.
+resolveClaims()
+  .then((claims) => {
+    loginDialog.value = !claims;
+  })
+  // It only throws for someone who is signed in, so there is nothing to ask them.
+  .catch((e: unknown) => console.warn('[auth] could not read the claims:', e));
 const reason = ref('');
 const saving = ref(false);
 
