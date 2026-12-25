@@ -41,7 +41,7 @@
   "devDependencies": {
     "@eslint/js": "^10",
     "@quasar/app-vite": "^3.10.4",
-    "@sentry/vite-plugin": "^5.4.0",
+    "@sentry/vite-plugin": "^11.28.0",
     "@types/node": "^26.6.1",
     "@types/qrcode": "^1.5.6",
     "@vitejs/plugin-vue": "^6.1.1",
