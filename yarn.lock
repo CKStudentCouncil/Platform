@@ -1387,12 +1387,12 @@
     "@sentry/replay" "11.11.0"
     "@sentry/replay-canvas" "11.11.0"
 
-"@sentry/bundler-plugins@11.28.0":
-  version "11.28.0"
-  resolved "https://registry.yarnpkg.com/@sentry/bundler-plugins/-/bundler-plugins-11.28.0.tgz#e64120affe3eb2bc4326e4b8dae078ea1dfbac6b"
-  integrity sha512-wY5j8HxVQAx1q/h5oe7vboaC18RU9UdG7ZN2pTMb1eTKr1u5RbWOIDPvX5E2CiFqWm4+/JfDoe1bbaL23F4z9g==
+"@sentry/bundler-plugins@11.29.0":
+  version "11.29.0"
+  resolved "https://registry.yarnpkg.com/@sentry/bundler-plugins/-/bundler-plugins-11.29.0.tgz#781b0d03bc51b0e8345f1d048f95b653a7cd4290"
+  integrity sha512-pUFOLnzddMx5yqxrcdvEjBe40z/k0qwhbbegUNxp+M3w/IOkxZNhFdfMIneSPiXtkTMapbGAqmHInfoyFVxnRQ==
   dependencies:
-    "@sentry/core" "11.28.0"
+    "@sentry/core" "11.29.0"
     glob "^14.0.6"
     magic-string "~0.30.8 || ^1.0.0"
     oxc-parser "^0.152.0"
@@ -1415,10 +1415,10 @@
   dependencies:
     "@sentry/conventions" "^0.30.0"
 
-"@sentry/core@11.28.0":
-  version "11.28.0"
-  resolved "https://registry.yarnpkg.com/@sentry/core/-/core-11.28.0.tgz#cc4e9963ac06e030f9f8d3e1a0cd4bd56c99f251"
-  integrity sha512-IebFgw19/TPNorKvUY9GFjwTnKt5nSbgoc9qJLmsKIBMwMpQrCCN4JTjA/lG0hGCZarNPDrtRiqxBH/uxVsUUg==
+"@sentry/core@11.29.0":
+  version "11.29.0"
+  resolved "https://registry.yarnpkg.com/@sentry/core/-/core-11.29.0.tgz#6ba07fdad3077fb8f8e92012eda382c1f27704c6"
+  integrity sha512-+jenCtqbdbBlX8Zhb9TF4ysq3nfUoSj8+afgK3SNqkUY5rlrQcPAHFYlwNCy6+mrheIIlbwMgDa0G3zoQ7xAhQ==
   dependencies:
     "@sentry/conventions" "^0.38.0"
 
@@ -1445,12 +1445,12 @@
     "@sentry/browser-utils" "11.11.0"
     "@sentry/core" "11.11.0"
 
-"@sentry/vite-plugin@^11.28.0":
-  version "11.28.0"
-  resolved "https://registry.yarnpkg.com/@sentry/vite-plugin/-/vite-plugin-11.28.0.tgz#44ecb05799a30fca9e90664827f15fce93a82ae0"
-  integrity sha512-ix9M4Ss/CyOWpGJrjWmec4CMpP2Smbyy5oOiHmsEHs74GsZ7FsSasFrpohlwrmvjHIsPuNQZBeN50k3y1SLf+A==
+"@sentry/vite-plugin@^11.29.0":
+  version "11.29.0"
+  resolved "https://registry.yarnpkg.com/@sentry/vite-plugin/-/vite-plugin-11.29.0.tgz#682c6d6350c219c0b7ade6a7167238e556caf107"
+  integrity sha512-OnDzCAoLw1viNuJrD8zsd/Cc1/fKc9qQgSQlpX5LQAUM07NcTLO4jo/k44DBNE4cR+Eq7q7RuSfXFjarNhIB6A==
   dependencies:
-    "@sentry/bundler-plugins" "11.28.0"
+    "@sentry/bundler-plugins" "11.29.0"
 
 "@sentry/vue@^11.11.0":
   version "11.11.0"
